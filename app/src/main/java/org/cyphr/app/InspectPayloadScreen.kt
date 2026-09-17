@@ -60,17 +60,12 @@ import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
 import org.cyphr.app.crypto.PayloadDecoder
 import org.cyphr.app.crypto.ProfileKeyManager
-import org.cyphr.app.crypto.ReplayProtectionStore
-import org.cyphr.app.crypto.SenderResolution
 import org.cyphr.app.crypto.StoredMessage
+import org.cyphr.app.crypto.CyphrConstants
 import org.cyphr.app.ui.MaxWidthBox
 import org.cyphr.app.ui.theme.CyphrTheme
-import java.util.Date
+import java.time.Instant
 import java.util.UUID
-
-private val ISO_8601 = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-    timeZone = java.util.TimeZone.getTimeZone("UTC")
-}
 
 private data class InspectResult(
     val decoded: DecodedPayload?,
@@ -79,7 +74,9 @@ private data class InspectResult(
     val senderName: String?,
     val senderFingerprint: String?,
     val activeKeyset: ByteArray?,
-    val replayRejected: Boolean = false
+    val replayRejected: Boolean = false,
+    val senderKeyChanged: Boolean = false,
+    val senderStatus: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,27 +177,17 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
             val senderName: String?
             val senderFingerprint: String?
             var replayRejected = false
+            var senderKeyChanged = false
+            var senderStatus: String? = null
             if (decryptingProfileUuid != null && decoded != null) {
-                val res = ContactKeyStore.resolveSender(
-                    context, decryptingProfileUuid, decoded.senderPublicKeyBytes
+                val check = ContactKeyStore.resolveAndCheckReplay(
+                    context, decryptingProfileUuid, decoded
                 )
-                senderName = when (res) {
-                    is SenderResolution.KnownContact -> {
-                        val store = ReplayProtectionStore(context)
-                        val accepted = store.acceptReceivedCounter(
-                            decryptingProfileUuid, res.contactUuid, decoded.replayCounter
-                        )
-                        if (!accepted) {
-                            replayRejected = true
-                        }
-                        res.displayName
-                    }
-                    is SenderResolution.UnknownKey -> null
-                    SenderResolution.NoSenderInfo -> null
-                }
-                senderFingerprint = if (decoded.senderPublicKeyBytes != null) {
-                    ExchangeBlob.shortFingerprint(decoded.senderPublicKeyBytes)
-                } else null
+                replayRejected = check.replayRejected
+                senderName = check.senderName
+                senderFingerprint = check.senderFingerprint
+                senderKeyChanged = check.keyChanged
+                senderStatus = check.status
             } else {
                 senderName = null
                 senderFingerprint = null
@@ -213,7 +200,9 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                 senderName = if (replayRejected) null else senderName,
                 senderFingerprint = if (replayRejected) null else senderFingerprint,
                 activeKeyset = activeKeyset,
-                replayRejected = replayRejected
+                replayRejected = replayRejected,
+                senderKeyChanged = if (replayRejected) false else senderKeyChanged,
+                senderStatus = if (replayRejected) null else senderStatus
             )
         }
 
@@ -233,24 +222,16 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                 ""
             }
             val senderBlock = if (result.decryptingProfileUuid != null) {
-                val res = withContext(Dispatchers.IO) {
-                    ContactKeyStore.resolveSender(
-                        context, result.decryptingProfileUuid, decoded.senderPublicKeyBytes
-                    )
-                }
-                when (res) {
-                    is SenderResolution.KnownContact -> {
-                        val qualifier = when {
-                            res.keyChanged -> context.getString(R.string.inspect_unverified_key_changed)
-                            res.status != "verified" -> context.getString(R.string.inspect_unverified)
-                            else -> ""
-                        }
-                        context.getString(R.string.inspect_from_prefix, res.displayName, qualifier)
+                if (result.senderName != null) {
+                    val qualifier = when {
+                        result.senderKeyChanged -> context.getString(R.string.inspect_unverified_key_changed)
+                        result.senderStatus != "verified" -> context.getString(R.string.inspect_unverified)
+                        else -> ""
                     }
-                    is SenderResolution.UnknownKey ->
-                        "${context.getString(R.string.inspect_from_unknown, res.shortFingerprint)}\n"
-                    SenderResolution.NoSenderInfo -> ""
-                }
+                    context.getString(R.string.inspect_from_prefix, result.senderName, qualifier)
+                } else if (result.senderFingerprint != null) {
+                    "${context.getString(R.string.inspect_from_unknown, result.senderFingerprint)}\n"
+                } else ""
             } else ""
             "${profileLine}${senderBlock}${context.getString(R.string.inspect_counter_prefix, decoded.replayCounter)}${context.getString(R.string.inspect_message_prefix, decoded.messageText.decodeToString())}"
         } else if (result.activeKeyset == null) {
@@ -297,20 +278,37 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     val name = contactNameInput.ifBlank { defaultName }
-                    val contactUuid = UUID.randomUUID().toString()
                     val senderKey = decoded.senderPublicKeyBytes ?: return@TextButton
-                    try {
-                        ContactKeyStore.saveContactWithFullMetadata(
-                            context = context,
-                            profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid,
-                            contactUuid = contactUuid,
-                            displayName = name,
-                            publicKeyBytes = senderKey,
-                            algorithmTag = org.cyphr.app.crypto.ExchangeBlob.ALGORITHM_TAG,
-                            keyEpoch = decoded.keyEpoch,
-                            fingerprint = org.cyphr.app.crypto.ExchangeBlob.fingerprint(senderKey),
-                            verificationStatus = "unverified"
-                        )
+                    val senderFingerprint = org.cyphr.app.crypto.ExchangeBlob.fingerprint(senderKey)
+                    @Suppress("LocalContextGetResourceValueCall")
+                    scope.launch {
+                        try {
+                            val (contactUuid, verificationStatus) = withContext(Dispatchers.IO) {
+                                val profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid
+                                val existingUuid = ContactKeyStore.findContactByFingerprint(
+                                    context, profileUuid, senderFingerprint
+                                )
+                                val existing = existingUuid?.let {
+                                    ContactKeyStore.getContact(context, profileUuid, it)
+                                }
+                                Pair(
+                                    existingUuid ?: UUID.randomUUID().toString(),
+                                    existing?.status ?: "unverified"
+                                )
+                            }
+                            withContext(Dispatchers.IO) {
+                                ContactKeyStore.saveContactWithFullMetadata(
+                                    context = context,
+                                    profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid,
+                                    contactUuid = contactUuid,
+                                    displayName = name,
+                                    publicKeyBytes = senderKey,
+                                    algorithmTag = org.cyphr.app.crypto.ExchangeBlob.ALGORITHM_TAG,
+                                    keyEpoch = decoded.keyEpoch,
+                                    fingerprint = senderFingerprint,
+                                    verificationStatus = verificationStatus
+                                )
+                            }
                         myBlobForClipboard?.let { myBlob ->
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(
@@ -325,6 +323,7 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                     } catch (e: Exception) {
                         @Suppress("LocalContextGetResourceValueCall")
                         scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.contacts_save_error, e.message)) }
+                    }
                     }
                 }) {
                     Text(stringResource(R.string.inspect_save))
@@ -486,7 +485,7 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                                                     replayCounter = decoded.replayCounter,
                                                     messageText = decoded.messageText.decodeToString(),
                                                     rawPayload = payloadInput,
-                                                    decryptedAt = ISO_8601.format(Date()),
+                                                    decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
                                                     keyEpoch = epoch
                                                 )
                                                 withContext(Dispatchers.IO) {

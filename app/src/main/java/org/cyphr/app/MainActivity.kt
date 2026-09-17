@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -54,19 +53,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
 import org.cyphr.app.ui.theme.CyphrTheme
 
 class MainActivity : FragmentActivity() {
 
-    companion object {
-        private const val CAMERA_PERMISSION_REQUEST_CODE = 1001
-    }
-
     private val cryptoViewModel: CryptoViewModel by viewModels()
-    private var isUnlocked by mutableStateOf(false)
-    private var biometricEnabled by mutableStateOf(false)
+    private val unlockViewModel: UnlockViewModel by viewModels()
     private var wentToBackground = false
     private var foregroundCount by mutableIntStateOf(0)
 
@@ -74,35 +70,47 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         CryptoState.viewModel = cryptoViewModel
-        cryptoViewModel.initialize(applicationContext)
-        biometricEnabled = AppSettings.isBiometricUnlockEnabled(applicationContext)
         enableEdgeToEdge()
         handleSendIntent(intent)
+
         setContent {
             var forceDarkTheme by remember { mutableStateOf<Boolean?>(null) }
-            var onboardingCompleted by remember { mutableStateOf(AppSettings.isOnboardingCompleted(applicationContext)) }
+            var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
             CyphrTheme(forceDarkTheme = forceDarkTheme) {
-                val initError = cryptoViewModel.initializationError
-                if (initError != null) {
-                    InitializationErrorScreen(
-                        errorMessage = initError,
-                        onRetry = {
-                            cryptoViewModel.clearInitializationError()
-                            cryptoViewModel.initialize(applicationContext)
-                        }
+                LaunchedEffect(Unit) {
+                    withContext(Dispatchers.IO) {
+                        AppSettings.preload(applicationContext)
+                        unlockViewModel.biometricEnabled = AppSettings.isBiometricUnlockEnabled(applicationContext)
+                    }
+                    onboardingCompleted = AppSettings.isOnboardingCompleted(applicationContext)
+                }
+                when (val initState = cryptoViewModel.initializationState) {
+                    is InitializationState.Error -> InitializationErrorScreen(
+                        errorMessage = initState.message,
+                        onRetry = { cryptoViewModel.clearInitializationError() }
                     )
-                } else if (biometricEnabled && !isUnlocked) {
-                    BiometricGate(onUnlocked = { isUnlocked = true })
-                } else if (!onboardingCompleted) {
-                    OnboardingScreen(onComplete = { onboardingCompleted = true })
-                } else {
+                    is InitializationState.Loading -> {
+                        LaunchedEffect(Unit) {
+                            withContext(Dispatchers.IO) {
+                                cryptoViewModel.initialize(applicationContext)
+                            }
+                        }
+                        InitializationLoadingScreen()
+                    }
+                    is InitializationState.Ready -> when {
+                        unlockViewModel.biometricEnabled && !unlockViewModel.isUnlocked ->
+                            BiometricGate(onUnlocked = { unlockViewModel.isUnlocked = true })
+                        onboardingCompleted == null -> InitializationLoadingScreen()
+                        !onboardingCompleted!! ->
+                            OnboardingScreen(onComplete = { onboardingCompleted = true })
+                        else -> {
                     val navController = rememberNavController()
                     val snackbarHostState = remember { SnackbarHostState() }
                     val bg = MaterialTheme.colorScheme.surface
                     var lastClipboardPayload by remember { mutableStateOf<String?>(null) }
 
-                    LaunchedEffect(isUnlocked, foregroundCount) {
-                        if (isUnlocked || !biometricEnabled) {
+                    LaunchedEffect(unlockViewModel.isUnlocked, unlockViewModel.biometricEnabled, foregroundCount) {
+                        if (unlockViewModel.isUnlocked || !unlockViewModel.biometricEnabled) {
                             try {
                                 val cm = this@MainActivity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@LaunchedEffect
                                 val clip = cm.primaryClip ?: return@LaunchedEffect
@@ -225,6 +233,12 @@ class MainActivity : FragmentActivity() {
                             }
                             animatedComposable(Routes.SETTINGS) {
                                 SettingsScreen(
+                                    onNavigateBack = { navController.popBackStack() },
+                                    onNavigateToReportBug = { navController.navigate(Routes.REPORT_BUG) }
+                                )
+                            }
+                            animatedComposable(Routes.REPORT_BUG) {
+                                ReportBugScreen(
                                     onNavigateBack = { navController.popBackStack() }
                                 )
                             }
@@ -248,6 +262,8 @@ class MainActivity : FragmentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
+                        }
+                    }
                 }
             }
         }
@@ -262,9 +278,9 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         if (wentToBackground) {
             foregroundCount++
-            biometricEnabled = AppSettings.isBiometricUnlockEnabled(this)
-            if (biometricEnabled) {
-                isUnlocked = false
+            unlockViewModel.biometricEnabled = AppSettings.isBiometricUnlockEnabled(this)
+            if (unlockViewModel.biometricEnabled) {
+                unlockViewModel.isUnlocked = false
             }
         }
     }
@@ -282,13 +298,6 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == CAMERA_PERMISSION_REQUEST_CODE) {
-            PendingPayload.cameraPermissionResult = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
     private fun handleSendIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -296,6 +305,24 @@ class MainActivity : FragmentActivity() {
                 PendingPayload.payload = sharedText
             }
         }
+    }
+}
+
+@Composable
+private fun InitializationLoadingScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = stringResource(R.string.picker_loading),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -339,13 +366,11 @@ private fun InitializationErrorScreen(
 
 object PendingPayload {
     var payload by mutableStateOf<String?>(null)
-    var cameraPermissionResult by mutableStateOf<Boolean?>(null)
     var trigger by mutableIntStateOf(0)
     var skipInspect by mutableStateOf(false)
 
     fun clear() {
         payload = null
-        cameraPermissionResult = null
         trigger = 0
         skipInspect = false
     }

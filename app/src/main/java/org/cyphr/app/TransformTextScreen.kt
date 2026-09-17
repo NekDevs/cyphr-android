@@ -61,18 +61,12 @@ import org.cyphr.app.crypto.PayloadEncoder
 import org.cyphr.app.crypto.ProfileKeyManager
 import org.cyphr.app.crypto.ReplayProtectionStore
 import org.cyphr.app.crypto.StoredMessage
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.time.Instant
 import java.util.UUID
+import org.cyphr.app.crypto.CyphrConstants
 import org.cyphr.app.crypto.ProfileKeyManager.ProfileInfo
 import org.cyphr.app.ui.MaxWidthBox
 import org.cyphr.app.ui.theme.CyphrTheme
-
-private val ISO_8601 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-    timeZone = TimeZone.getTimeZone("UTC")
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -303,8 +297,7 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                                     } else null
 
                                      if (recipientKey != null && recipientUuid != null) {
-                                         val store = ReplayProtectionStore(context)
-                                         val replayCounter = store.nextSendCounter(CryptoState.activeProfileUuid, recipientUuid)
+                                          val replayCounter = ReplayProtectionStore.allocateSendCounter(context, CryptoState.activeProfileUuid, recipientUuid)
 
                                         val result = PayloadEncoder.encodePayload(
                                             plaintextMessage = textInput.toByteArray(),
@@ -327,7 +320,7 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                                                 replayCounter = replayCounter,
                                                 messageText = textInput,
                                                 rawPayload = result,
-                                                decryptedAt = ISO_8601.format(Date()),
+                                                decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
                                                 keyEpoch = senderEpoch,
                                                 isOutgoing = true
                                             )

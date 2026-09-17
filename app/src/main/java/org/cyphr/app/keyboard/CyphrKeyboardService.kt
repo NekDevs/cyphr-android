@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import org.cyphr.app.AppSettings
 import org.cyphr.app.R
 import org.cyphr.app.crypto.ContactKeyStore
+import org.cyphr.app.crypto.CyphrConstants
 import org.cyphr.app.crypto.CryptoFeatureFlag
 import org.cyphr.app.crypto.MessageLogStore
 import org.cyphr.app.crypto.PayloadDecoder
@@ -42,19 +43,10 @@ import org.cyphr.app.crypto.PayloadEncoder
 import org.cyphr.app.crypto.ProfileKeyManager
 import org.cyphr.app.crypto.ReplayProtectionStore
 import org.cyphr.app.crypto.StoredMessage
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import java.time.Instant
 import java.util.UUID
 
 class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
-
-    private companion object {
-        private val ISO_8601 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-    }
 
     private val _buf = StringBuilder()
     private var _buffer by mutableStateOf("")
@@ -400,6 +392,7 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         val plaintext = _buffer
         val plaintextLen = plaintext.length
         val contactUuid = selectedContact.uuid
+        val inputConnection = currentInputConnection
 
         scope.launch {
             val ctx = this@CyphrKeyboardService
@@ -418,8 +411,7 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                     val recipientKey = ContactKeyStore.loadContactPublicKey(ctx, profileUuid, contactUuid)
                         ?: return@withContext null
 
-                    val replayStore = ReplayProtectionStore(ctx)
-                    val replayCounter = replayStore.nextSendCounter(profileUuid, contactUuid)
+                    val replayCounter = ReplayProtectionStore.allocateSendCounter(ctx, profileUuid, contactUuid)
 
                     val encoded = PayloadEncoder.encodePayload(
                         plaintextMessage = plaintext.toByteArray(),
@@ -439,7 +431,7 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                         replayCounter = replayCounter,
                         messageText = plaintext,
                         rawPayload = encoded,
-                        decryptedAt = ISO_8601.format(Date()),
+                        decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
                         keyEpoch = senderEpoch,
                         isOutgoing = true
                     )
@@ -452,13 +444,18 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
             }
 
             _isEncrypting = false
-            if (result != null) {
-                currentInputConnection?.deleteSurroundingText(plaintextLen, 0)
-                currentInputConnection?.commitText(result, 1)
-                _buf.clear()
-                _buffer = ""
-                triggerEditorAction()
+            if (result == null) return@launch
+
+            val before = inputConnection?.getTextBeforeCursor(plaintextLen, 0)
+            if (before == null || before.toString() != plaintext) {
+                Log.w("CyphrKeyboard", "Encrypt aborted: editor text changed during encryption")
+                return@launch
             }
+            inputConnection.deleteSurroundingText(plaintextLen, 0)
+            inputConnection.commitText(result, 1)
+            _buf.clear()
+            _buffer = ""
+            triggerEditorAction()
         }
     }
 
@@ -481,7 +478,7 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                         ?: return@withContext null
                     val decoded = PayloadDecoder.decodePayload(input, keysetBytes)
                         ?: return@withContext null
-                    "Decrypted: " + decoded.messageText.decodeToString()
+                    ctx.getString(R.string.keyboard_decrypted_prefix, decoded.messageText.decodeToString())
                 } catch (e: Exception) {
                     Log.w("CyphrKeyboard", "decryptKeyboardPayload failed", e)
                     null

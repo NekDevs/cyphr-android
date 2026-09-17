@@ -10,6 +10,14 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+data class SenderCheckResult(
+    val senderName: String?,
+    val senderFingerprint: String?,
+    val replayRejected: Boolean,
+    val keyChanged: Boolean = false,
+    val status: String? = null
+)
+
 sealed class SenderResolution {
     data class KnownContact(
         val contactUuid: String,
@@ -86,6 +94,44 @@ object ContactKeyStore {
     private val ISO_8601: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssX", Locale.US).withZone(ZoneOffset.UTC)
 
+    fun resolveAndCheckReplay(
+        context: Context,
+        profileUuid: String,
+        decoded: DecodedPayload
+    ): SenderCheckResult {
+        val res = resolveSender(context, profileUuid, decoded.senderPublicKeyBytes)
+        return when (res) {
+            is SenderResolution.KnownContact -> {
+                val accepted = ReplayProtectionStore.acceptReceivedCounter(
+                    context, profileUuid, res.contactUuid, decoded.replayCounter
+                )
+                if (!accepted) {
+                    SenderCheckResult(null, null, replayRejected = true)
+                } else {
+                    SenderCheckResult(
+                        senderName = res.displayName,
+                        senderFingerprint = decoded.senderPublicKeyBytes?.let {
+                            ExchangeBlob.shortFingerprint(it)
+                        },
+                        replayRejected = false,
+                        keyChanged = res.keyChanged,
+                        status = res.status
+                    )
+                }
+            }
+            is SenderResolution.UnknownKey -> SenderCheckResult(
+                senderName = null,
+                senderFingerprint = res.shortFingerprint,
+                replayRejected = false
+            )
+            SenderResolution.NoSenderInfo -> SenderCheckResult(
+                senderName = null,
+                senderFingerprint = null,
+                replayRejected = false
+            )
+        }
+    }
+
     fun updateContactFromBlob(
         context: Context,
         profileUuid: String,
@@ -126,8 +172,6 @@ object ContactKeyStore {
             put("keyEpoch", keyEpoch)
             put("publicKeyFingerprint", fingerprint)
             put("verificationStatus", verificationStatus)
-            put("sendCounter", 0)
-            put("receiveCounter", 0)
             put("createdAt", now)
         }
         saveContactMetadata(context, profileUuid, contactUuid, json)
@@ -147,6 +191,7 @@ object ContactKeyStore {
         saveContactMetadata(context, profileUuid, contactUuid, meta)
     }
 
+    @Throws(EncryptedStoreException::class)
     fun saveContactPublicKey(
         context: Context,
         profileUuid: String,
@@ -155,11 +200,7 @@ object ContactKeyStore {
         epoch: Int
     ) {
         if (!CryptoFeatureFlag.isEnabled) return
-        try {
-            EncryptedStore.writeBytes(context, File(contactDir(context, profileUuid, contactUuid), "public-key.bin"), publicKeyBytes)
-        } catch (e: EncryptedStoreException) {
-            Log.w("CyphrContact", "saveContactPublicKey failed: ${e.message}")
-        }
+        EncryptedStore.writeBytes(context, File(contactDir(context, profileUuid, contactUuid), "public-key.bin"), publicKeyBytes)
     }
 
     fun loadContactPublicKey(
@@ -204,10 +245,7 @@ object ContactKeyStore {
             ?.mapNotNull { dir ->
                 val meta = loadContactMetadata(context, profileUuid, dir.name) ?: return@mapNotNull null
                 val fp = meta.optString("publicKeyFingerprint", "")
-                val keyChanged = if (fp.isNotEmpty()) {
-                    val rawKey = EncryptedStore.readBytes(context, File(dir, "public-key.bin"))
-                    rawKey != null && ExchangeBlob.fingerprint(rawKey) != fp
-                } else false
+                val keyChanged = fp.isNotEmpty() && !keyFingerprintMatchesMetadata(context, profileUuid, dir.name)
                 ContactKeyMeta(
                     contactUuid = dir.name,
                     displayName = meta.optString("displayName", dir.name),
@@ -223,10 +261,7 @@ object ContactKeyStore {
         if (!CryptoFeatureFlag.isEnabled) return null
         val meta = loadContactMetadata(context, profileUuid, contactUuid) ?: return null
         val fp = meta.optString("publicKeyFingerprint", "")
-        val keyChanged = if (fp.isNotEmpty()) {
-            val rawKey = EncryptedStore.readBytes(context, File(contactDir(context, profileUuid, contactUuid), "public-key.bin"))
-            rawKey != null && ExchangeBlob.fingerprint(rawKey) != fp
-        } else false
+        val keyChanged = fp.isNotEmpty() && !keyFingerprintMatchesMetadata(context, profileUuid, contactUuid)
         return ContactKeyMeta(
             contactUuid = contactUuid,
             displayName = meta.optString("displayName", contactUuid),

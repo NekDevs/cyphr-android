@@ -38,8 +38,6 @@ fun SharePublicKeySheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    SecureWindowEffect()
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState

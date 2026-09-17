@@ -8,7 +8,7 @@ import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.hybrid.HpkeParameters
 import com.google.crypto.tink.hybrid.HpkePrivateKey
-import com.google.crypto.tink.hybrid.HybridConfig
+import org.cyphr.app.crypto.EncryptedStoreException
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
@@ -32,7 +32,6 @@ object ProfileKeyManager {
     fun generateProfileKeys(context: Context): ByteArray? {
         if (!CryptoFeatureFlag.isEnabled) return null
         return try {
-            HybridConfig.register()
             val handle = KeysetHandle.generateNew(hpkeParams)
             TinkProtoKeysetFormat.serializeKeyset(
                 handle,
@@ -58,7 +57,6 @@ object ProfileKeyManager {
     fun getPublicKey(keysetBytes: ByteArray): ByteArray? {
         if (!CryptoFeatureFlag.isEnabled) return null
         return try {
-            HybridConfig.register()
             val handle = TinkProtoKeysetFormat.parseKeyset(
                 keysetBytes,
                 InsecureSecretKeyAccess.get(),
@@ -131,11 +129,23 @@ object ProfileKeyManager {
             }
             val newKeyset = generateProfileKeys(context) ?: return null
             saveProfileKeys(context, profileUuid, newKeyset)
-            val meta = loadProfileMetadata(context, profileUuid) ?: return null
-            val currentEpoch = meta.optInt("keyEpoch", 1)
-            meta.put("keyEpoch", currentEpoch + 1)
-            meta.put("rotatedAt", ISO_8601_DATE_FORMAT.format(Instant.now()))
-            writeMetadataFile(context, profileUuid, meta)
+            try {
+                val meta = loadProfileMetadata(context, profileUuid)
+                    ?: throw EncryptedStoreException("Missing metadata for profile $profileUuid", null)
+                val currentEpoch = meta.optInt("keyEpoch", 1)
+                meta.put("keyEpoch", currentEpoch + 1)
+                meta.put("rotatedAt", ISO_8601_DATE_FORMAT.format(Instant.now()))
+                writeMetadataFile(context, profileUuid, meta)
+            } catch (rollback: Exception) {
+                if (currentKeyset != null) {
+                    try {
+                        saveProfileKeys(context, profileUuid, currentKeyset)
+                    } catch (_: Exception) {
+                        Log.w("CyphrKeys", "rotateProfileKeys rollback failed")
+                    }
+                }
+                throw rollback
+            }
             newKeyset
         } catch (_: Exception) {
             Log.w("CyphrKeys", "rotateProfileKeys failed")

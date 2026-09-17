@@ -253,13 +253,26 @@ fun ContactsListScreen(
 
                                 Button(
                                     onClick = {
-                                        val contactUuid = UUID.randomUUID().toString()
-                                        @Suppress("LocalContextGetResourceValueCall")
-                                        val name = displayName.ifBlank { context.getString(R.string.contacts_name_template, fp.take(4)) }
-
                                     @Suppress("LocalContextGetResourceValueCall")
                                     scope.launch {
                                         try {
+                                            val (contactUuid, verificationStatus, existingName) = withContext(Dispatchers.IO) {
+                                                val existingUuid = ContactKeyStore.findContactByFingerprint(
+                                                    context, CryptoState.activeProfileUuid, fp
+                                                )
+                                                val existing = existingUuid?.let {
+                                                    ContactKeyStore.getContact(context, CryptoState.activeProfileUuid, it)
+                                                }
+                                                Triple(
+                                                    existingUuid ?: UUID.randomUUID().toString(),
+                                                    existing?.status ?: "unverified",
+                                                    existing?.displayName
+                                                )
+                                            }
+                                            @Suppress("LocalContextGetResourceValueCall")
+                                            val name = displayName.ifBlank {
+                                                existingName ?: context.getString(R.string.contacts_name_template, fp.take(4))
+                                            }
                                             withContext(Dispatchers.IO) {
                                                 ContactKeyStore.saveContactWithFullMetadata(
                                                     context = context,
@@ -270,7 +283,7 @@ fun ContactsListScreen(
                                                     algorithmTag = blob.algorithmTag,
                                                     keyEpoch = blob.keyEpoch,
                                                     fingerprint = fp,
-                                                    verificationStatus = "unverified"
+                                                    verificationStatus = verificationStatus
                                                 )
                                             }
                                             val myBlob = withContext(Dispatchers.IO) {

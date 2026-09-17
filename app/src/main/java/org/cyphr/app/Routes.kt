@@ -3,7 +3,6 @@ package org.cyphr.app
 import android.net.Uri
 
 object Routes {
-    const val ONBOARDING = "onboarding"
     const val LANDING = "landing"
     const val TRANSFORM = "transform"
     const val INSPECT = "inspect"
@@ -14,6 +13,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val SCAN_QR = "scan_qr"
 
+    const val REPORT_BUG = "report_bug"
     const val CONTACT_DETAIL = "contact/{contactUuid}"
     const val QR_CODE = "qr/{blob}"
 

@@ -6,7 +6,6 @@ import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.hybrid.HpkeParameters
 import com.google.crypto.tink.hybrid.HpkePublicKey
-import com.google.crypto.tink.hybrid.HybridConfig
 import com.google.crypto.tink.util.Bytes
 
 const val PAYLOAD_BEGIN_DELIMITER = "CY:"
@@ -35,14 +34,13 @@ object PayloadEncoder {
         recipientPublicKeyBytes: ByteArray,
         senderPublicKeyBytes: ByteArray? = null,
         replayCounter: Int = 0,
-        contextInfo: ByteArray = "cyphr-c3-v1".toByteArray()
+        contextInfo: ByteArray = CyphrConstants.HPKE_CONTEXT_INFO
     ): String? {
         if (!CryptoFeatureFlag.isEnabled) return null
         return try {
             if (plaintextMessage.size > MAX_MESSAGE_SIZE_BYTES) null
             else {
                 val plaintext = assemblePlaintext(replayCounter, plaintextMessage)
-                HybridConfig.register()
                 val pubKey = HpkePublicKey.create(hpkeParams, Bytes.copyFrom(recipientPublicKeyBytes), null)
                 val publicHandle = KeysetHandle.newBuilder()
                     .addEntry(KeysetHandle.importKey(pubKey).withRandomId().makePrimary())

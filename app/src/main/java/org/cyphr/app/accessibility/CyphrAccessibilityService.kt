@@ -19,12 +19,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import java.text.SimpleDateFormat
 import java.util.Collections
-import java.util.Date
+import java.time.Instant
 import java.util.LinkedHashMap
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,24 +34,19 @@ import kotlinx.coroutines.withContext
 import org.cyphr.app.R
 import org.cyphr.app.crypto.ContactKeyStore
 import org.cyphr.app.crypto.CryptoFeatureFlag
-import org.cyphr.app.crypto.ExchangeBlob
 import org.cyphr.app.crypto.MessageLogStore
 import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
 import org.cyphr.app.crypto.PayloadDecoder
 import org.cyphr.app.crypto.ProfileKeyManager
-import org.cyphr.app.crypto.ReplayProtectionStore
-import org.cyphr.app.crypto.SenderResolution
 import org.cyphr.app.crypto.StoredMessage
+import org.cyphr.app.crypto.CyphrConstants
 
 class CyphrAccessibilityService : AccessibilityService() {
 
     private companion object {
         private const val TAG = "CyphrAccessibility"
         private const val SCAN_COOLDOWN_MS = 500L
-        private val ISO_8601 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
     }
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -70,7 +62,6 @@ class CyphrAccessibilityService : AccessibilityService() {
     private var overlayView: View? = null
     private var lastPayload: String? = null
     private var pendingDismissRunnable: Runnable? = null
-    private var pendingScanRunnable: Runnable? = null
     private var clipboardClearJob: Job? = null
 
     private val PAYLOAD_REGEX = Regex(
@@ -92,9 +83,15 @@ class CyphrAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        if (clipboardClearJob?.isActive == true) {
+            try {
+                (getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                    ?.clearPrimaryClip()
+            } catch (_: Exception) {
+            }
+        }
+        clipboardClearJob?.cancel()
         scope.cancel()
-        pendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingScanRunnable = null
         dismissOverlay()
         super.onDestroy()
     }
@@ -103,8 +100,6 @@ class CyphrAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastScanTimestamp < SCAN_COOLDOWN_MS) return
         lastScanTimestamp = now
-        pendingScanRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingScanRunnable = null
 
         val root = rootInActiveWindow ?: return
 
@@ -114,10 +109,6 @@ class CyphrAccessibilityService : AccessibilityService() {
         if (found != null && found.payloadText != lastPayload) {
             lastPayload = found.payloadText
             tryDecrypt(found)
-        } else if (found == null && overlayView == null) {
-            val runnable = Runnable { scanForPayloads() }
-            pendingScanRunnable = runnable
-            mainHandler.postDelayed(runnable, 1_000L)
         }
     }
 
@@ -184,30 +175,18 @@ class CyphrAccessibilityService : AccessibilityService() {
                             val meta = ProfileKeyManager.loadProfileMetadata(ctx, uuid)
                             val profileName = meta?.optString("displayName", uuid) ?: uuid
 
-                            val resolution = ContactKeyStore.resolveSender(
-                                ctx, uuid, decoded.senderPublicKeyBytes
+                            val checkResult = ContactKeyStore.resolveAndCheckReplay(
+                                ctx, uuid, decoded
                             )
-                            val senderName: String? = when (resolution) {
-                                is SenderResolution.KnownContact -> {
-                                    val store = ReplayProtectionStore(ctx)
-                                    val accepted = store.acceptReceivedCounter(
-                                        uuid, resolution.contactUuid, decoded.replayCounter
-                                    )
-                                    if (!accepted) continue@keysetLoop
-                                    resolution.displayName
-                                }
-                                else -> null
-                            }
+                            if (checkResult.replayRejected) continue@keysetLoop
 
-                            val fingerprint = if (decoded.senderPublicKeyBytes != null)
-                                ExchangeBlob.shortFingerprint(decoded.senderPublicKeyBytes) else null
-                            val timestamp = ISO_8601.format(Date())
+                            val timestamp = CyphrConstants.ISO_8601.format(Instant.now())
                             val storedMsg = StoredMessage(
                                 messageId = UUID.randomUUID().toString(),
                                 profileUuid = uuid,
                                 senderContactUuid = null,
-                                senderDisplayName = senderName,
-                                senderFingerprint = fingerprint,
+                                senderDisplayName = checkResult.senderName,
+                                senderFingerprint = checkResult.senderFingerprint,
                                 replayCounter = decoded.replayCounter,
                                 messageText = decoded.messageText.decodeToString(),
                                 rawPayload = scanResult.payloadText,
@@ -222,7 +201,7 @@ class CyphrAccessibilityService : AccessibilityService() {
 
                             return@withContext DecryptResult(
                                 messageText = decoded.messageText.decodeToString(),
-                                senderName = senderName,
+                                senderName = checkResult.senderName,
                                 profileName = profileName,
                                 payloadText = scanResult.payloadText,
                                 bounds = scanResult.bounds
@@ -408,6 +387,9 @@ class CyphrAccessibilityService : AccessibilityService() {
         if (userInitiated) {
             lastPayload = null
             shownPayloads.clear()
+        } else if (lastPayload != null) {
+            shownPayloads.remove(lastPayload)
+            lastPayload = null
         }
     }
 

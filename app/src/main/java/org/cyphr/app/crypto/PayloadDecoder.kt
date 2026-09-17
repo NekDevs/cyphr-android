@@ -6,7 +6,6 @@ import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
-import com.google.crypto.tink.hybrid.HybridConfig
 
 data class DecodedPayload(
     val replayCounter: Int,
@@ -47,7 +46,7 @@ object PayloadDecoder {
     fun decodePayload(
         encodedPayload: String,
         recipientKeysetBytes: ByteArray,
-        contextInfo: ByteArray = "cyphr-c3-v1".toByteArray()
+        contextInfo: ByteArray = CyphrConstants.HPKE_CONTEXT_INFO
     ): DecodedPayload? {
         if (!CryptoFeatureFlag.isEnabled) return null
         val cleaned = stripDelimiters(encodedPayload)
@@ -71,7 +70,6 @@ object PayloadDecoder {
             return null
         }
         return try {
-            HybridConfig.register()
             val handle = TinkProtoKeysetFormat.parseKeyset(
                 recipientKeysetBytes,
                 InsecureSecretKeyAccess.get(),

@@ -13,7 +13,6 @@ import org.robolectric.RobolectricTestRunner
 class CounterPersistenceTest {
 
     private lateinit var context: Context
-    private lateinit var store: ReplayProtectionStore
     private val profileUuid = "test-profile-uuid"
     private val contactUuid = "test-contact-uuid"
 
@@ -21,7 +20,6 @@ class CounterPersistenceTest {
     fun setUp() {
         CryptoFeatureFlag.enable()
         context = ApplicationProvider.getApplicationContext()
-        store = ReplayProtectionStore(context)
     }
 
     @After
@@ -32,15 +30,15 @@ class CounterPersistenceTest {
 
     @Test
     fun countersAbsentByDefault() {
-        val counters = store.loadCounters(profileUuid, contactUuid)
+        val counters = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
         assertEquals(0, counters.sendCounter)
         assertEquals(-1, counters.receiveCounter)
     }
 
     @Test
     fun saveAndLoadCountersRoundTrip() {
-        store.saveCounters(profileUuid, contactUuid, SendReceiveCounters(5, 3))
-        val counters = store.loadCounters(profileUuid, contactUuid)
+        ReplayProtectionStore.saveCounters(context, profileUuid, contactUuid, SendReceiveCounters(5, 3))
+        val counters = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
         assertEquals(5, counters.sendCounter)
         assertEquals(3, counters.receiveCounter)
     }
@@ -48,19 +46,19 @@ class CounterPersistenceTest {
     @Test
     fun saveIncrementsSendCounter() {
         for (i in 1..5) {
-            val current = store.loadCounters(profileUuid, contactUuid)
-            store.saveCounters(profileUuid, contactUuid, current.copy(sendCounter = current.sendCounter + 1))
+            val current = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
+            ReplayProtectionStore.saveCounters(context, profileUuid, contactUuid, current.copy(sendCounter = current.sendCounter + 1))
         }
-        val counters = store.loadCounters(profileUuid, contactUuid)
+        val counters = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
         assertEquals(5, counters.sendCounter)
     }
 
     @Test
     fun receiveCounterRejectsReplay() {
         fun receive(counter: Int): Boolean {
-            val current = store.loadCounters(profileUuid, contactUuid)
+            val current = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
             if (counter <= current.receiveCounter) return false
-            store.saveCounters(profileUuid, contactUuid, current.copy(receiveCounter = counter))
+            ReplayProtectionStore.saveCounters(context, profileUuid, contactUuid, current.copy(receiveCounter = counter))
             return true
         }
 
@@ -74,30 +72,30 @@ class CounterPersistenceTest {
 
     @Test
     fun acceptReceivedCounterRejectsReplayAndUpdatesStoredValue() {
-        assertTrue(store.acceptReceivedCounter(profileUuid, contactUuid, 1))
-        assertFalse(store.acceptReceivedCounter(profileUuid, contactUuid, 1))
-        assertTrue(store.acceptReceivedCounter(profileUuid, contactUuid, 5))
-        assertFalse(store.acceptReceivedCounter(profileUuid, contactUuid, 3))
-        val counters = store.loadCounters(profileUuid, contactUuid)
+        assertTrue(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, 1))
+        assertFalse(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, 1))
+        assertTrue(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, 5))
+        assertFalse(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, 3))
+        val counters = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
         assertEquals(5, counters.receiveCounter)
     }
 
     @Test
     fun acceptReceivedCounterRejectsNegativeCounter() {
-        assertFalse(store.acceptReceivedCounter(profileUuid, contactUuid, -1))
+        assertFalse(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, -1))
     }
 
     @Test
     fun countersAreIndependentPerContact() {
         val otherContactUuid = "other-contact-uuid"
-        store.saveCounters(profileUuid, contactUuid, SendReceiveCounters(7, 2))
-        store.saveCounters(profileUuid, otherContactUuid, SendReceiveCounters(3, 9))
+        ReplayProtectionStore.saveCounters(context, profileUuid, contactUuid, SendReceiveCounters(7, 2))
+        ReplayProtectionStore.saveCounters(context, profileUuid, otherContactUuid, SendReceiveCounters(3, 9))
 
-        val first = store.loadCounters(profileUuid, contactUuid)
+        val first = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
         assertEquals(7, first.sendCounter)
         assertEquals(2, first.receiveCounter)
 
-        val second = store.loadCounters(profileUuid, otherContactUuid)
+        val second = ReplayProtectionStore.loadCounters(context, profileUuid, otherContactUuid)
         assertEquals(3, second.sendCounter)
         assertEquals(9, second.receiveCounter)
     }

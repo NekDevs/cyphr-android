@@ -1,6 +1,9 @@
 package org.cyphr.app
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import org.cyphr.app.crypto.CryptoFeatureFlag
 import org.cyphr.app.crypto.EncryptedStore
@@ -12,33 +15,49 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+sealed interface InitializationState {
+    data object Loading : InitializationState
+    data object Ready : InitializationState
+    data class Error(val message: String) : InitializationState
+}
+
 class CryptoViewModel : ViewModel() {
 
+    @Volatile
     var activeProfileUuid: String = CryptoState.DEFAULT_PROFILE_UUID
+    @Volatile
     var profileKeysetBytes: ByteArray? = null
+    @Volatile
     var profilePublicKeyBytes: ByteArray? = null
-    var initializationError: String? = null
+
+    var initializationState: InitializationState by mutableStateOf(InitializationState.Loading)
         private set
+
+    val initializationError: String?
+        get() = (initializationState as? InitializationState.Error)?.message
 
     private var appContext: Context? = null
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
-        if (!CryptoFeatureFlag.isEnabled) return
+        if (!CryptoFeatureFlag.isEnabled) {
+            initializationState = InitializationState.Ready
+            return
+        }
         if (profileKeysetBytes != null) return
 
         try {
             val persisted = loadActiveProfileUuid(context)
             val target = if (persisted != null && profileExists(context, persisted)) persisted else CryptoState.DEFAULT_PROFILE_UUID
             loadProfileIntoMemory(context, target)
-            initializationError = null
+            initializationState = InitializationState.Ready
         } catch (e: EncryptedStoreException) {
-            initializationError = e.message
+            initializationState = InitializationState.Error(e.message ?: "Initialization failed")
         }
     }
 
     fun clearInitializationError() {
-        initializationError = null
+        initializationState = InitializationState.Loading
     }
 
     fun listProfiles(): List<ProfileInfo> {
@@ -107,7 +126,7 @@ class CryptoViewModel : ViewModel() {
         try {
             persistActiveProfileUuid(context, activeProfileUuid)
         } catch (e: EncryptedStoreException) {
-            initializationError = e.message
+            initializationState = InitializationState.Error(e.message ?: "Initialization failed")
         }
     }
 
@@ -176,7 +195,7 @@ class CryptoViewModel : ViewModel() {
                 try {
                     persistActiveProfileUuid(context, CryptoState.DEFAULT_PROFILE_UUID)
                 } catch (e: EncryptedStoreException) {
-                    initializationError = e.message
+                    initializationState = InitializationState.Error(e.message ?: "Initialization failed")
                 }
             }
         }

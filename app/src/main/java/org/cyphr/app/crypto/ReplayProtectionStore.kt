@@ -11,67 +11,105 @@ data class SendReceiveCounters(
     val receiveCounter: Int
 )
 
-class ReplayProtectionStore(private val context: Context) {
+object ReplayProtectionStore {
+
+    private sealed interface CountersState {
+        data class Loaded(val counters: SendReceiveCounters) : CountersState
+        data object Absent : CountersState
+        data object Corrupt : CountersState
+    }
 
     @Synchronized
-    fun loadCounters(profileUuid: String, contactUuid: String): SendReceiveCounters {
-        if (!CryptoFeatureFlag.isEnabled) return SendReceiveCounters(0, -1)
-        val file = countersFile(profileUuid, contactUuid)
-        val text = EncryptedStore.readText(context, file)
-        if (text == null) return SendReceiveCounters(0, -1)
-        return try {
-            val json = JSONObject(text)
-            SendReceiveCounters(
-                sendCounter = json.optInt("sendCounter", 0),
-                receiveCounter = json.optInt("receiveCounter", -1)
-            )
-        } catch (_: Exception) {
-            Log.w("CyphrReplay", "loadCounters JSON parse failed")
-            SendReceiveCounters(0, -1)
+    fun loadCounters(context: Context, profileUuid: String, contactUuid: String): SendReceiveCounters {
+        return when (val state = loadState(context, profileUuid, contactUuid)) {
+            is CountersState.Loaded -> state.counters
+            CountersState.Absent -> SendReceiveCounters(0, -1)
+            CountersState.Corrupt -> SendReceiveCounters(0, Int.MAX_VALUE)
         }
     }
 
     @Synchronized
-    fun saveCounters(profileUuid: String, contactUuid: String, counters: SendReceiveCounters) {
-        if (!CryptoFeatureFlag.isEnabled) return
-        val file = countersFile(profileUuid, contactUuid)
-        val json = JSONObject().apply {
-            put("sendCounter", counters.sendCounter)
-            put("receiveCounter", counters.receiveCounter)
-        }
+    fun saveCounters(context: Context, profileUuid: String, contactUuid: String, counters: SendReceiveCounters) {
         try {
-            EncryptedStore.writeText(context, file, json.toString())
+            saveCountersChecked(context, profileUuid, contactUuid, counters)
         } catch (e: EncryptedStoreException) {
             Log.w("CyphrReplay", "saveCounters failed: ${e.message}")
         }
     }
 
     @Synchronized
-    fun acceptReceivedCounter(profileUuid: String, contactUuid: String, counter: Int): Boolean {
+    fun acceptReceivedCounter(context: Context, profileUuid: String, contactUuid: String, counter: Int): Boolean {
         if (!CryptoFeatureFlag.isEnabled) return false
         if (counter < 0) return false
-        val current = loadCounters(profileUuid, contactUuid)
+        val current = loadCounters(context, profileUuid, contactUuid)
         if (counter <= current.receiveCounter) return false
-        saveCounters(profileUuid, contactUuid, current.copy(receiveCounter = counter))
-        return true
+        return try {
+            saveCountersChecked(context, profileUuid, contactUuid, current.copy(receiveCounter = counter))
+            true
+        } catch (_: EncryptedStoreException) {
+            false
+        }
     }
 
+    /**
+     * Allocates the next send counter. The persisted [SendReceiveCounters.sendCounter] is
+     * always the *next* value to use; this function returns the value that was current
+     * before persisting (i.e. the counter the caller should embed in the outgoing message).
+     * The first call therefore returns 0 while storing 1.
+     */
     @Synchronized
-    fun nextSendCounter(profileUuid: String, contactUuid: String): Int {
-        val current = loadCounters(profileUuid, contactUuid)
-        val next = if (current.sendCounter >= Int.MAX_VALUE - 1) {
-            Log.w("CyphrReplay", "send counter overflow, wrapping to 0")
-            0
-        } else {
-            current.sendCounter + 1
+    fun allocateSendCounter(context: Context, profileUuid: String, contactUuid: String): Int {
+        val current = when (val state = loadState(context, profileUuid, contactUuid)) {
+            is CountersState.Loaded -> state.counters
+            CountersState.Absent -> SendReceiveCounters(0, -1)
+            CountersState.Corrupt -> throw IllegalStateException(
+                "Counters unreadable for contact $contactUuid. Rejecting send until state is recovered."
+            )
         }
-        saveCounters(profileUuid, contactUuid, current.copy(sendCounter = next))
+        if (current.sendCounter >= Int.MAX_VALUE - 1) {
+            throw IllegalStateException(
+                "Send counter overflow for contact $contactUuid. Key rotation required."
+            )
+        }
+        val next = current.sendCounter + 1
+        saveCountersChecked(context, profileUuid, contactUuid, current.copy(sendCounter = next))
         return current.sendCounter
     }
 
-    private fun baseDir(profileUuid: String, contactUuid: String): File =
+    @Throws(EncryptedStoreException::class)
+    private fun saveCountersChecked(context: Context, profileUuid: String, contactUuid: String, counters: SendReceiveCounters) {
+        if (!CryptoFeatureFlag.isEnabled) return
+        val file = countersFile(context, profileUuid, contactUuid)
+        val json = JSONObject().apply {
+            put("sendCounter", counters.sendCounter)
+            put("receiveCounter", counters.receiveCounter)
+        }
+        EncryptedStore.writeText(context, file, json.toString())
+    }
+
+    private fun loadState(context: Context, profileUuid: String, contactUuid: String): CountersState {
+        if (!CryptoFeatureFlag.isEnabled) return CountersState.Loaded(SendReceiveCounters(0, -1))
+        val file = countersFile(context, profileUuid, contactUuid)
+        if (!file.exists()) return CountersState.Absent
+        val text = EncryptedStore.readText(context, file)
+            ?: return CountersState.Corrupt
+        return try {
+            val json = JSONObject(text)
+            CountersState.Loaded(
+                SendReceiveCounters(
+                    sendCounter = json.optInt("sendCounter", 0),
+                    receiveCounter = json.optInt("receiveCounter", -1)
+                )
+            )
+        } catch (_: Exception) {
+            Log.w("CyphrReplay", "loadCounters JSON parse failed")
+            CountersState.Corrupt
+        }
+    }
+
+    private fun baseDir(context: Context, profileUuid: String, contactUuid: String): File =
         File(context.filesDir, "cyphr/profiles/$profileUuid/contacts/$contactUuid")
 
-    private fun countersFile(profileUuid: String, contactUuid: String): File =
-        File(baseDir(profileUuid, contactUuid), "counters.json")
+    private fun countersFile(context: Context, profileUuid: String, contactUuid: String): File =
+        File(baseDir(context, profileUuid, contactUuid), "counters.json")
 }

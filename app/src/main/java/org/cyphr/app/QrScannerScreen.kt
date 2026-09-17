@@ -10,6 +10,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
@@ -57,6 +59,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.ChecksumException
 import com.google.zxing.FormatException
@@ -85,17 +89,14 @@ fun QrScannerScreen(onNavigateBack: () -> Unit) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(PendingPayload.cameraPermissionResult) {
-        val result = PendingPayload.cameraPermissionResult
-        if (result != null) {
-            PendingPayload.cameraPermissionResult = null
-            hasCameraPermission = result
-            if (!result && activity != null) {
-                val act = activity ?: return@LaunchedEffect
-                permissionPermanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(
-                    act, Manifest.permission.CAMERA
-                )
-            }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+        if (!granted && activity != null) {
+            permissionPermanentlyDenied = !ActivityCompat.shouldShowRequestPermissionRationale(
+                activity, Manifest.permission.CAMERA
+            )
         }
     }
 
@@ -195,10 +196,7 @@ fun QrScannerScreen(onNavigateBack: () -> Unit) {
                     } else {
                         Button(
                             onClick = {
-                                activity?.requestPermissions(
-                                    arrayOf(Manifest.permission.CAMERA),
-                                    CAMERA_PERMISSION_REQUEST_CODE
-                                )
+                                permissionLauncher.launch(Manifest.permission.CAMERA)
                             },
                             modifier = Modifier.fillMaxWidth(0.6f)
                         ) {
@@ -254,7 +252,13 @@ private fun CameraPreview(
                     }
 
                     val imageAnalysis = ImageAnalysis.Builder()
-                        .setTargetResolution(Size(1280, 720))
+                        .setResolutionSelector(
+                            ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                                )
+                                .build()
+                        )
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also {
@@ -304,8 +308,6 @@ private fun ScanFrameOverlay(modifier: Modifier = Modifier) {
         drawLine(c, Offset(w, h), Offset(w, h - cornerLen), sw)
     }
 }
-
-private const val CAMERA_PERMISSION_REQUEST_CODE = 1001
 
 private class QrCodeAnalyzer(
     private val onQrScanned: (String) -> Unit

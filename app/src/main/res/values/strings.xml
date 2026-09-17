@@ -278,6 +278,7 @@
     <string name="keyboard_decrypt_label">Decrypt</string>
     <string name="keyboard_decrypt_hint">Paste encrypted payload…</string>
     <string name="keyboard_decrypt_failed">Decryption failed</string>
+    <string name="keyboard_decrypted_prefix">Decrypted: %1$s</string>
 
 
     <string name="layout_english">English</string>
@@ -328,4 +329,26 @@
 
 
     <string name="clipboard_cyphr_decoded">Cyphr decoded</string>
+
+
+    <string name="report_title">Report a Bug</string>
+    <string name="report_back">Back</string>
+    <string name="report_what_label">What happened?</string>
+    <string name="report_steps_label">Steps to reproduce</string>
+    <string name="report_expected_label">What did you expect?</string>
+    <string name="report_auto_heading">Auto-Collected Info</string>
+    <string name="report_contact_heading">Send reports to</string>
+    <string name="report_contact_email">Cyphrorg@proton.me</string>
+    <string name="report_contact_x">x.com/CyphrProject</string>
+    <string name="report_share_button">Share Report</string>
+    <string name="report_what_required">Please describe what happened</string>
+    <string name="report_share_error">Could not open share dialog</string>
+    <string name="report_info_biometric">Biometric Unlock</string>
+    <string name="report_info_onboarding">Onboarding Completed</string>
+    <string name="report_info_enabled">enabled</string>
+    <string name="report_info_disabled">disabled</string>
+    <string name="report_info_yes">yes</string>
+    <string name="report_info_no">no</string>
+    <string name="report_info_no_crash">No crash logs recorded</string>
+    <string name="report_subject">Cyphr Bug Report</string>
 </resources>

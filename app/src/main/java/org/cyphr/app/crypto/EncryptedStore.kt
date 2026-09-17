@@ -18,15 +18,21 @@ object EncryptedStore {
     @Throws(EncryptedStoreException::class)
     fun writeBytes(context: Context, file: File, data: ByteArray) {
         file.parentFile?.mkdirs()
+        val bak = File(file.parentFile, file.name + ".bak")
         try {
-            file.delete()
+            if (file.exists() && !file.renameTo(bak)) {
+                throw EncryptedStoreException("Failed to back up ${file.name} before write", null)
+            }
             val encryptedFile = EncryptedFile.Builder(
                 context, file, masterKey(context),
                 EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB
             ).build()
             encryptedFile.openFileOutput().use { it.write(data) }
+            bak.delete()
         } catch (e: Exception) {
-            throw EncryptedStoreException(
+            if (!file.exists() && bak.exists()) bak.renameTo(file)
+            else bak.delete()
+            throw if (e is EncryptedStoreException) e else EncryptedStoreException(
                 "Failed to write encrypted file ${file.name}: ${e.message}", e
             )
         }
@@ -34,15 +40,16 @@ object EncryptedStore {
 
     fun readBytes(context: Context, file: File): ByteArray? {
         return try {
-            if (file.exists()) {
-                val encryptedFile = EncryptedFile.Builder(
-                    context, file, masterKey(context),
-                    EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB
-                ).build()
-                encryptedFile.openFileInput().use { it.readBytes() }
-            } else {
-                null
+            if (!file.exists()) {
+                val bak = File(file.parentFile, file.name + ".bak")
+                if (bak.exists() && !bak.renameTo(file)) return null
+                if (!file.exists()) return null
             }
+            val encryptedFile = EncryptedFile.Builder(
+                context, file, masterKey(context),
+                EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB
+            ).build()
+            encryptedFile.openFileInput().use { it.readBytes() }
         } catch (e: Exception) {
             Log.w("CyphrStore", "readBytes failed for ${file.name}: ${e.message}")
             null
