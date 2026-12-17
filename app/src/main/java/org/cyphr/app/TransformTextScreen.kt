@@ -3,26 +3,37 @@ package org.cyphr.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
@@ -30,7 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,24 +76,34 @@ import java.time.Instant
 import java.util.UUID
 import org.cyphr.app.crypto.CyphrConstants
 import org.cyphr.app.crypto.ProfileKeyManager.ProfileInfo
+import org.cyphr.app.ui.CyphrCard
+import org.cyphr.app.ui.CyphrNestedCard
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.CyphrStatusPill
+import org.cyphr.app.ui.CyphrTopBar
 import org.cyphr.app.ui.MaxWidthBox
+import org.cyphr.app.ui.PillTone
+import org.cyphr.app.ui.cyphrTextFieldColors
 import org.cyphr.app.ui.theme.CyphrTheme
+import org.cyphr.app.ui.theme.CyphrTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransformTextScreen(onNavigateBack: () -> Unit) {
+    val tokens = CyphrTokens
     var textInput by rememberSaveable { mutableStateOf("") }
     var transformResult by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var isLoading by rememberSaveable { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
     var contacts by remember { mutableStateOf<List<ContactKeyMeta>>(emptyList()) }
     var selectedContact by remember { mutableStateOf<ContactKeyMeta?>(null) }
     var senderEpoch by remember { mutableIntStateOf(1) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var activeProfile by remember { mutableStateOf<ProfileInfo?>(null) }
+    var showRecipientSheet by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(refreshTrigger) {
@@ -90,9 +111,8 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
             ContactKeyStore.listContactKeys(context, CryptoState.activeProfileUuid)
         }
         contacts = loaded
-        if (selectedContact == null && loaded.isNotEmpty()) {
-            selectedContact = loaded.first()
-        }
+        selectedContact = loaded.find { it.contactUuid == selectedContact?.contactUuid }
+            ?: loaded.firstOrNull()
         val meta = withContext(Dispatchers.IO) {
             ProfileKeyManager.loadProfileMetadata(context, CryptoState.activeProfileUuid)
         }
@@ -112,34 +132,121 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.transform_title)) },
-                navigationIcon = {
-                    TextButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.heightIn(min = 48.dp)
+    if (showRecipientSheet && contacts.isNotEmpty()) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showRecipientSheet = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.transform_choose_recipient),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+                contacts.forEach { contact ->
+                    val isSelected = selectedContact?.contactUuid == contact.contactUuid
+                    OutlinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clickable {
+                                selectedContact = contact
+                                scope.launch {
+                                    sheetState.hide()
+                                    showRecipientSheet = false
+                                }
+                            },
+                        colors = if (isSelected) CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        ) else CardDefaults.outlinedCardColors()
                     ) {
-                        Text(stringResource(R.string.transform_back))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = contact.displayName,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (contact.keyChanged) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.transform_key_changed),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = contact.shortFingerprint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = if (contact.status == "verified")
+                                    stringResource(R.string.contacts_status_verified)
+                                else
+                                    stringResource(R.string.contacts_status_unverified),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (contact.status == "verified")
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = tokens.canvas,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            CyphrTopBar(
+                title = stringResource(R.string.transform_title),
+                onNavigateBack = onNavigateBack
             )
         }
     ) { innerPadding ->
         MaxWidthBox(modifier = Modifier.padding(innerPadding)) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .imePadding()
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
                 label = { Text(stringResource(R.string.transform_input_label)) },
+                shape = RoundedCornerShape(18.dp),
+                colors = cyphrTextFieldColors(),
+                trailingIcon = {
+                    if (textInput.isNotEmpty()) {
+                        IconButton(onClick = { textInput = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = stringResource(R.string.transform_clear)
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 4,
                 singleLine = false
@@ -148,7 +255,18 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
             Spacer(modifier = Modifier.height(8.dp))
 
             val byteSize = remember(textInput) { textInput.toByteArray().size }
-            if (byteSize > PayloadEncoder.PAYLOAD_SIZE_WARN_BYTES) {
+            val isOverLimit = byteSize > PayloadEncoder.MAX_MESSAGE_SIZE_BYTES
+            if (isOverLimit) {
+                Text(
+                    text = stringResource(
+                        R.string.transform_size_error,
+                        PayloadEncoder.MAX_MESSAGE_SIZE_BYTES,
+                        byteSize
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (byteSize > PayloadEncoder.PAYLOAD_SIZE_WARN_BYTES) {
                 Text(
                     text = stringResource(R.string.transform_size_warning, byteSize),
                     style = MaterialTheme.typography.bodySmall,
@@ -160,7 +278,7 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
 
             val profile = activeProfile
             if (profile != null) {
-                OutlinedCard(
+                CyphrCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -171,19 +289,19 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                             Text(
                                 text = stringResource(R.string.transform_profile_label, profile.displayName),
                                 style = MaterialTheme.typography.titleMedium,
+                                color = tokens.ink,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
+                            CyphrStatusPill(
                                 text = if (profile.uuid == "default") stringResource(R.string.transform_profile_default) else stringResource(R.string.transform_profile_custom),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                tone = PillTone.Neutral
                             )
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.transform_key_epoch, profile.keyEpoch),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                     }
                 }
@@ -191,8 +309,9 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth()
+            CyphrCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = if (contacts.isNotEmpty()) ({ showRecipientSheet = true }) else null
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp)
@@ -218,62 +337,56 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                                 color = statusColor
                             )
                         }
+                        if (contacts.size > 1) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = stringResource(R.string.transform_change_recipient),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    if (contacts.isEmpty()) {
+                    val sc = selectedContact
+                    if (contacts.isEmpty() || sc == null) {
                         Text(
                             text = stringResource(R.string.transform_no_contacts),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        contacts.forEach { contact ->
-                            val isSelected = selectedContact?.contactUuid == contact.contactUuid
-                            OutlinedCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 4.dp)
-                                    .clickable { selectedContact = contact },
-                                colors = if (isSelected) CardDefaults.outlinedCardColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                                ) else CardDefaults.outlinedCardColors()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = contact.displayName,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                            if (contact.keyChanged) {
-                                                Spacer(modifier = Modifier.padding(start = 6.dp))
-                                                    Text(
-                                                        text = stringResource(R.string.transform_key_changed),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = sc.displayName,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    if (sc.keyChanged) {
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = contact.shortFingerprint,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (contact.status == "verified") {
-                                        Text(
-                                            text = stringResource(R.string.contacts_status_verified),
+                                            text = stringResource(R.string.transform_key_changed),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
                                 }
+                                Text(
+                                    text = sc.shortFingerprint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (contacts.size > 1) {
+                                Text(
+                                    text = stringResource(R.string.transform_change_recipient),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
@@ -282,13 +395,25 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
+            @Suppress("LocalContextGetResourceValueCall")
+            CyphrPrimaryPillButton(
+                text = stringResource(R.string.transform_button),
+                isLoading = isLoading,
                 onClick = {
+                    if (isOverLimit) return@CyphrPrimaryPillButton
                     isLoading = true
                     scope.launch {
-                        isLoading = true
-                        transformResult = try {
+                        try {
+                            val outcome: Pair<String?, String?> = try {
                                 withContext(Dispatchers.IO) {
+                                    val plaintextBytes = textInput.toByteArray()
+                                    if (plaintextBytes.size > PayloadEncoder.MAX_MESSAGE_SIZE_BYTES) {
+                                        return@withContext null to context.getString(
+                                            R.string.transform_size_error,
+                                            PayloadEncoder.MAX_MESSAGE_SIZE_BYTES,
+                                            plaintextBytes.size
+                                        )
+                                    }
                                     val recipientUuid = selectedContact?.contactUuid
                                     val recipientKey = if (recipientUuid != null) {
                                         ContactKeyStore.loadContactPublicKey(
@@ -296,11 +421,13 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                                         )
                                     } else null
 
-                                     if (recipientKey != null && recipientUuid != null) {
-                                          val replayCounter = ReplayProtectionStore.allocateSendCounter(context, CryptoState.activeProfileUuid, recipientUuid)
+                                    if (recipientKey != null && recipientUuid != null) {
+                                        val replayCounter = ReplayProtectionStore.allocateSendCounter(
+                                            context, CryptoState.activeProfileUuid, recipientUuid
+                                        )
 
                                         val result = PayloadEncoder.encodePayload(
-                                            plaintextMessage = textInput.toByteArray(),
+                                            plaintextMessage = plaintextBytes,
                                             senderKeyEpoch = senderEpoch,
                                             recipientPublicKeyBytes = recipientKey,
                                             senderPublicKeyBytes = CryptoState.profilePublicKeyBytes,
@@ -325,72 +452,80 @@ fun TransformTextScreen(onNavigateBack: () -> Unit) {
                                                 isOutgoing = true
                                             )
                                             MessageLogStore.saveMessage(context, sentMsg)
+                                            result to null
+                                        } else {
+                                            null to context.getString(R.string.transform_encryption_failed)
                                         }
-                                        result ?: "Encryption failed"
                                     } else {
-                                        @Suppress("LocalContextGetResourceValueCall")
-                                        if (contacts.isEmpty()) {
+                                        val err = if (contacts.isEmpty()) {
                                             context.getString(R.string.transform_no_contacts_available)
                                         } else {
                                             context.getString(R.string.transform_no_key)
                                         }
+                                        null to err
                                     }
                                 }
                             } catch (e: Exception) {
-                                @Suppress("LocalContextGetResourceValueCall")
-                                context.getString(R.string.transform_storage_error, e.message)
+                                null to context.getString(R.string.transform_storage_error, e.message)
                             }
-                        isLoading = false
+                            transformResult = outcome.first
+                            outcome.second?.let { snackbarHostState.showSnackbar(it) }
+                        } finally {
+                            isLoading = false
+                        }
                     }
                 },
-                enabled = CryptoFeatureFlag.isEnabled && textInput.isNotBlank() && selectedContact != null && !isLoading,
+                enabled = CryptoFeatureFlag.isEnabled && textInput.isNotBlank() && selectedContact != null && !isLoading && !isOverLimit,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text(stringResource(R.string.transform_button))
-            }
+            )
 
             val result = transformResult
-            if (result != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = result != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120))
+            ) {
+                if (result != null) {
+                    Column {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CyphrCard(
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = stringResource(R.string.transform_result_title),
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            TextButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(
-                                        ClipData.newPlainText("Cyphr payload", result).markSensitiveIfSupported()
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.transform_result_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.ink
                                     )
-                                    @Suppress("LocalContextGetResourceValueCall")
-                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.transform_copied)) }
+                                    TextButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(
+                                                ClipData.newPlainText("Cyphr payload", result).markSensitiveIfSupported()
+                                            )
+                                            @Suppress("LocalContextGetResourceValueCall")
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.transform_copied)) }
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.transform_copy_button))
+                                    }
                                 }
-                            ) {
-                                Text(stringResource(R.string.transform_copy_button))
+                                Spacer(modifier = Modifier.height(6.dp))
+                                CyphrNestedCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = result,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = tokens.ink,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = result,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
                     }
                 }
             }

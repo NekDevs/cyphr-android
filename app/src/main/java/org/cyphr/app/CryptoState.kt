@@ -13,11 +13,24 @@ object CryptoState {
     val activeProfileUuid: String
         get() = viewModel?.activeProfileUuid ?: DEFAULT_PROFILE_UUID
 
+    val activeProfileName: String
+        get() = viewModel?.activeProfileName ?: "Personal"
+
     val profileKeysetBytes: ByteArray?
         get() = viewModel?.profileKeysetBytes
 
     val profilePublicKeyBytes: ByteArray?
         get() = viewModel?.profilePublicKeyBytes
+
+    val profileKeyEpoch: Int
+        get() = viewModel?.profileKeyEpoch ?: 1
+
+    @Volatile
+    var cachedContactsCount: Int = 0
+    @Volatile
+    var cachedMessagesCount: Int = 0
+    @Volatile
+    var cachedProfilesCount: Int = 1
 
     fun initialize(context: Context) {
         viewModel?.initialize(context)

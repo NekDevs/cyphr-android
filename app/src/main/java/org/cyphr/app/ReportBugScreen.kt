@@ -9,23 +9,21 @@ import androidx.core.content.FileProvider
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,16 +38,21 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.cyphr.app.ui.CyphrCard
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.CyphrTopBar
 import org.cyphr.app.ui.MaxWidthBox
+import org.cyphr.app.ui.cyphrTextFieldColors
+import org.cyphr.app.ui.theme.CyphrTokens
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportBugScreen(
     onNavigateBack: () -> Unit
 ) {
+    val tokens = CyphrTokens
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -65,29 +68,30 @@ fun ReportBugScreen(
     }
 
     Scaffold(
+        containerColor = tokens.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.report_title)) },
-                navigationIcon = {
-                    TextButton(onClick = onNavigateBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.report_back))
-                    }
-                }
+            CyphrTopBar(
+                title = stringResource(R.string.report_title),
+                onNavigateBack = onNavigateBack
             )
         }
     ) { innerPadding ->
         MaxWidthBox(modifier = Modifier.padding(innerPadding)) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 OutlinedTextField(
                     value = whatHappened,
                     onValueChange = { whatHappened = it },
                     label = { Text(stringResource(R.string.report_what_label)) },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = cyphrTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -98,6 +102,8 @@ fun ReportBugScreen(
                     value = stepsToReproduce,
                     onValueChange = { stepsToReproduce = it },
                     label = { Text(stringResource(R.string.report_steps_label)) },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = cyphrTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -108,23 +114,26 @@ fun ReportBugScreen(
                     value = expectedBehavior,
                     onValueChange = { expectedBehavior = it },
                     label = { Text(stringResource(R.string.report_expected_label)) },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = cyphrTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                CyphrCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = stringResource(R.string.report_auto_heading),
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = autoInfo,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                     }
                 }
@@ -172,7 +181,9 @@ fun ReportBugScreen(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 @Suppress("LocalContextGetResourceValueCall")
-                Button(
+                CyphrPrimaryPillButton(
+                    text = stringResource(R.string.report_share_button),
+                    isLoading = isSharing,
                     onClick = {
                         if (whatHappened.isBlank()) {
                             scope.launch {
@@ -180,9 +191,9 @@ fun ReportBugScreen(
                                     context.getString(R.string.report_what_required)
                                 )
                             }
-                            return@Button
+                            return@CyphrPrimaryPillButton
                         }
-                        if (isSharing) return@Button
+                        if (isSharing) return@CyphrPrimaryPillButton
                         isSharing = true
                         scope.launch {
                             try {
@@ -218,9 +229,7 @@ fun ReportBugScreen(
                     },
                     enabled = !isSharing,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.report_share_button))
-                }
+                )
             }
         }
     }

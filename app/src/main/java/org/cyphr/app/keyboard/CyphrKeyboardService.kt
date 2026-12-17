@@ -1,7 +1,9 @@
 package org.cyphr.app.keyboard
 
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
+import android.service.quicksettings.TileService
 import android.util.Log
 import android.inputmethodservice.InputMethodService
 import android.view.View
@@ -38,11 +40,13 @@ import org.cyphr.app.crypto.ContactKeyStore
 import org.cyphr.app.crypto.CyphrConstants
 import org.cyphr.app.crypto.CryptoFeatureFlag
 import org.cyphr.app.crypto.MessageLogStore
-import org.cyphr.app.crypto.PayloadDecoder
+import org.cyphr.app.crypto.PayloadDecryptOutcome
+import org.cyphr.app.crypto.PayloadDecryptor
 import org.cyphr.app.crypto.PayloadEncoder
 import org.cyphr.app.crypto.ProfileKeyManager
 import org.cyphr.app.crypto.ReplayProtectionStore
 import org.cyphr.app.crypto.StoredMessage
+import org.cyphr.app.tiles.QuickSettingsTileService
 import java.time.Instant
 import java.util.UUID
 
@@ -64,7 +68,9 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
     private var _showDecryptPopup by mutableStateOf(false)
     private var _decryptPayloadInput by mutableStateOf("")
     private var _decryptResult by mutableStateOf<String?>(null)
+    private var _decryptIsError by mutableStateOf(false)
     private var _isDecrypting by mutableStateOf(false)
+    private var _inputSessionToken = 0L
 
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
@@ -75,16 +81,21 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
 
     override fun onCreate() {
         super.onCreate()
-        _isEncryptMode = AppSettings.isEncryptModeEnabled(this)
         savedStateRegistryController.performAttach()
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        scope.launch {
+            val encryptMode = withContext(Dispatchers.IO) {
+                AppSettings.isEncryptModeEnabled(this@CyphrKeyboardService)
+            }
+            _isEncryptMode = encryptMode
+        }
     }
 
     override fun onCreateInputView(): View {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         val composeView = ComposeView(this)
-        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         getWindow()?.window?.decorView?.apply {
             setViewTreeLifecycleOwner(this@CyphrKeyboardService)
             setViewTreeSavedStateRegistryOwner(this@CyphrKeyboardService)
@@ -122,8 +133,8 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                     }
                     if (!committed) {
                         val before = currentInputConnection
-                            ?.getTextBeforeCursor(_buffer.length + 1, 0)?.toString() ?: ""
-                        if (_buffer.isNotEmpty() && before != _buffer) {
+                            ?.getTextBeforeCursor(_buffer.length, 0)?.toString()
+                        if (_buffer.isNotEmpty() && before != null && before != _buffer) {
                             _buf.clear()
                             _buffer = ""
                         }
@@ -186,14 +197,24 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                     if (clip != null && clip.itemCount > 0) {
                         val text = clip.getItemAt(0).text?.toString()
                         if (text != null) {
-                            if (_isEncryptMode && _selectedContact != null) {
-                                _buf.append(text)
-                                _buffer = _buf.toString()
-                                encryptCurrentBuffer()
+                            if (_showDecryptPopup) {
+                                _decryptPayloadInput = text
+                                _decryptResult = null
                             } else {
+                                val before = currentInputConnection
+                                    ?.getTextBeforeCursor(_buffer.length, 0)?.toString()
+                                if (_buffer.isNotEmpty() && before != null && before != _buffer) {
+                                    _buf.clear()
+                                    _buffer = ""
+                                }
+                                currentInputConnection?.commitText(text, 1)
                                 _buf.append(text)
                                 _buffer = _buf.toString()
-                                currentInputConnection?.commitText(text, text.length)
+                                if (_isEncryptMode && _selectedContact != null &&
+                                    _buffer.toByteArray().size <= PayloadEncoder.MAX_MESSAGE_SIZE_BYTES
+                                ) {
+                                    encryptCurrentBuffer()
+                                }
                             }
                         }
                     }
@@ -213,16 +234,30 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                 showDecryptPopup = _showDecryptPopup,
                 decryptPayloadInput = _decryptPayloadInput,
                 decryptResult = _decryptResult,
+                decryptIsError = _decryptIsError,
                 isDecrypting = _isDecrypting,
+                isEncrypting = _isEncrypting,
                 onToggleDecryptPopup = {
                     _showDecryptPopup = !_showDecryptPopup
                     if (!_showDecryptPopup) {
                         _decryptPayloadInput = ""
                         _decryptResult = null
+                        _decryptIsError = false
                     }
                 },
                 onDecryptPayloadInputChange = { _decryptPayloadInput = it },
                 onDecryptPayload = { decryptKeyboardPayload() },
+                onPasteAndDecrypt = {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = try { clipboard?.primaryClip } catch (_: SecurityException) { null }
+                    if (clip != null && clip.itemCount > 0) {
+                        val text = clip.getItemAt(0).text?.toString()?.trim()
+                        if (!text.isNullOrEmpty()) {
+                            _decryptPayloadInput = text
+                            decryptKeyboardPayload()
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
             }
@@ -235,15 +270,23 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         super.onStartInputView(attribute, restarting)
         if (!restarting) {
             _firstCharOfSession = true
+            _inputSessionToken++
         }
         syncLayoutFromSubtype()
-        applySavedKeyboardLanguage()
-        _isEncryptMode = AppSettings.isEncryptModeEnabled(this)
+        scope.launch {
+            val ctx = this@CyphrKeyboardService
+            val (savedCode, encryptMode) = withContext(Dispatchers.IO) {
+                AppSettings.getKeyboardLanguageCode(ctx) to AppSettings.isEncryptModeEnabled(ctx)
+            }
+            _isEncryptMode = encryptMode
+            applyKeyboardLanguageCode(savedCode)
+        }
         loadContacts()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        _inputSessionToken++
         _buf.clear()
         _buffer = ""
         _isEmojiMode = false
@@ -287,12 +330,29 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
                         this@CyphrKeyboardService, contact.uuid, contact.displayName
                     )
                 }
+                requestQuickSettingsTileUpdate()
             }
         }
     }
 
     private fun deselectContact() {
         _selectedContact = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                AppSettings.setSelectedContactUuid(this@CyphrKeyboardService, null, null)
+            }
+            requestQuickSettingsTileUpdate()
+        }
+    }
+
+    private fun requestQuickSettingsTileUpdate() {
+        try {
+            TileService.requestListeningState(
+                this,
+                ComponentName(this, QuickSettingsTileService::class.java)
+            )
+        } catch (_: Exception) {
+        }
     }
 
     private fun cycleLanguage(forward: Boolean = true) {
@@ -339,8 +399,8 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         }
     }
 
-    private fun applySavedKeyboardLanguage() {
-        val savedCode = AppSettings.getKeyboardLanguageCode(this) ?: return
+    private fun applyKeyboardLanguageCode(savedCode: String?) {
+        if (savedCode == null) return
         val index = KEYBOARD_LAYOUTS.indexOfFirst { it.code == savedCode && !it.isSymbols }
         if (index >= 0) {
             _alphaLayoutIndex = index
@@ -388,71 +448,82 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         if (_buffer.isBlank() || selectedContact == null || _isEncrypting) return
         if (!CryptoFeatureFlag.isEnabled) return
 
-        _isEncrypting = true
         val plaintext = _buffer
+        val plaintextBytes = plaintext.toByteArray()
+        if (plaintextBytes.size > PayloadEncoder.MAX_MESSAGE_SIZE_BYTES) return
+
+        _isEncrypting = true
         val plaintextLen = plaintext.length
         val contactUuid = selectedContact.uuid
-        val inputConnection = currentInputConnection
+        val sessionToken = _inputSessionToken
 
         scope.launch {
             val ctx = this@CyphrKeyboardService
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val profileUuid = ProfileKeyManager.loadActiveProfileUuid(ctx)
-                        ?: return@withContext null as String?
-                    val keysetBytes = ProfileKeyManager.loadProfileKeys(ctx, profileUuid)
-                        ?: return@withContext null
-                    val senderPublicKey = ProfileKeyManager.getPublicKey(keysetBytes)
-                        ?: return@withContext null
-                    val meta = ProfileKeyManager.loadProfileMetadata(ctx, profileUuid)
-                        ?: return@withContext null
-                    val senderEpoch = meta.optInt("keyEpoch", 1)
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        val profileUuid = ProfileKeyManager.loadActiveProfileUuid(ctx)
+                            ?: return@withContext null as String?
+                        val keysetBytes = ProfileKeyManager.loadProfileKeys(ctx, profileUuid)
+                            ?: return@withContext null
+                        val senderPublicKey = ProfileKeyManager.getPublicKey(keysetBytes)
+                            ?: return@withContext null
+                        val meta = ProfileKeyManager.loadProfileMetadata(ctx, profileUuid)
+                            ?: return@withContext null
+                        val senderEpoch = meta.optInt("keyEpoch", 1)
 
-                    val recipientKey = ContactKeyStore.loadContactPublicKey(ctx, profileUuid, contactUuid)
-                        ?: return@withContext null
+                        val recipientKey = ContactKeyStore.loadContactPublicKey(ctx, profileUuid, contactUuid)
+                            ?: return@withContext null
 
-                    val replayCounter = ReplayProtectionStore.allocateSendCounter(ctx, profileUuid, contactUuid)
+                        val replayCounter = ReplayProtectionStore.allocateSendCounter(ctx, profileUuid, contactUuid)
 
-                    val encoded = PayloadEncoder.encodePayload(
-                        plaintextMessage = plaintext.toByteArray(),
-                        senderKeyEpoch = senderEpoch,
-                        recipientPublicKeyBytes = recipientKey,
-                        senderPublicKeyBytes = senderPublicKey,
-                        replayCounter = replayCounter
-                    ) ?: return@withContext null
+                        val encoded = PayloadEncoder.encodePayload(
+                            plaintextMessage = plaintextBytes,
+                            senderKeyEpoch = senderEpoch,
+                            recipientPublicKeyBytes = recipientKey,
+                            senderPublicKeyBytes = senderPublicKey,
+                            replayCounter = replayCounter
+                        ) ?: return@withContext null
 
-                    val contactMeta = ContactKeyStore.getContact(ctx, profileUuid, contactUuid)
-                    val sentMsg = StoredMessage(
-                        messageId = UUID.randomUUID().toString(),
-                        profileUuid = profileUuid,
-                        senderContactUuid = contactUuid,
-                        senderDisplayName = contactMeta?.displayName,
-                        senderFingerprint = contactMeta?.shortFingerprint,
-                        replayCounter = replayCounter,
-                        messageText = plaintext,
-                        rawPayload = encoded,
-                        decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
-                        keyEpoch = senderEpoch,
-                        isOutgoing = true
-                    )
-                    MessageLogStore.saveMessage(ctx, sentMsg)
+                        val contactMeta = ContactKeyStore.getContact(ctx, profileUuid, contactUuid)
+                        val sentMsg = StoredMessage(
+                            messageId = UUID.randomUUID().toString(),
+                            profileUuid = profileUuid,
+                            senderContactUuid = contactUuid,
+                            senderDisplayName = contactMeta?.displayName,
+                            senderFingerprint = contactMeta?.shortFingerprint,
+                            replayCounter = replayCounter,
+                            messageText = plaintext,
+                            rawPayload = encoded,
+                            decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
+                            keyEpoch = senderEpoch,
+                            isOutgoing = true
+                        )
+                        MessageLogStore.saveMessage(ctx, sentMsg)
 
-                    encoded
-                } catch (_: Exception) {
-                    null
+                        encoded
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
+            } finally {
+                _isEncrypting = false
             }
 
-            _isEncrypting = false
             if (result == null) return@launch
 
-            val before = inputConnection?.getTextBeforeCursor(plaintextLen, 0)
-            if (before == null || before.toString() != plaintext) {
+            val activeIc = currentInputConnection
+            if (sessionToken != _inputSessionToken || activeIc == null) {
+                Log.w("CyphrKeyboard", "Encrypt aborted: input session changed during encryption")
+                return@launch
+            }
+            val before = activeIc.getTextBeforeCursor(plaintextLen, 0)
+            if (before == null || before.toString() != plaintext || _buffer != plaintext) {
                 Log.w("CyphrKeyboard", "Encrypt aborted: editor text changed during encryption")
                 return@launch
             }
-            inputConnection.deleteSurroundingText(plaintextLen, 0)
-            inputConnection.commitText(result, 1)
+            activeIc.deleteSurroundingText(plaintextLen, 0)
+            activeIc.commitText(result, 1)
             _buf.clear()
             _buffer = ""
             triggerEditorAction()
@@ -467,25 +538,33 @@ class CyphrKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
 
         _isDecrypting = true
         _decryptResult = null
+        _decryptIsError = false
 
         scope.launch {
             val ctx = this@CyphrKeyboardService
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    val profileUuid = ProfileKeyManager.loadActiveProfileUuid(ctx)
-                        ?: return@withContext null as String?
-                    val keysetBytes = ProfileKeyManager.loadProfileKeys(ctx, profileUuid)
-                        ?: return@withContext null
-                    val decoded = PayloadDecoder.decodePayload(input, keysetBytes)
-                        ?: return@withContext null
-                    ctx.getString(R.string.keyboard_decrypted_prefix, decoded.messageText.decodeToString())
-                } catch (e: Exception) {
-                    Log.w("CyphrKeyboard", "decryptKeyboardPayload failed", e)
-                    null
+            val (resultText, isErr) = try {
+                withContext(Dispatchers.IO) {
+                    when (val outcome = PayloadDecryptor.decryptAcrossProfiles(ctx, input)) {
+                        is PayloadDecryptOutcome.Success ->
+                            ctx.getString(
+                                R.string.keyboard_decrypted_prefix,
+                                outcome.decoded.messageText.decodeToString()
+                            ) to false
+                        PayloadDecryptOutcome.ReplayRejected ->
+                            ctx.getString(R.string.keyboard_decrypt_replay) to true
+                        PayloadDecryptOutcome.NoProfileKeys,
+                        PayloadDecryptOutcome.Failed ->
+                            ctx.getString(R.string.keyboard_decrypt_failed) to true
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w("CyphrKeyboard", "decryptKeyboardPayload failed", e)
+                ctx.getString(R.string.keyboard_decrypt_failed) to true
+            } finally {
+                _isDecrypting = false
             }
-            _isDecrypting = false
-            _decryptResult = result ?: ctx.getString(R.string.keyboard_decrypt_failed)
+            _decryptIsError = isErr
+            _decryptResult = resultText
         }
     }
 }

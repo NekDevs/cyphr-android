@@ -1,6 +1,12 @@
 package org.cyphr.app.keyboard
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
@@ -8,6 +14,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -19,6 +26,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,9 +40,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +112,7 @@ data class KeyboardColors(
     val bg: Color, val keyChar: Color, val keySpecial: Color, val keyText: Color,
     val lavender: Color, val lavenderText: Color, val encryptOn: Color,
     val previewBg: Color, val statusText: Color, val toolbarPill: Color,
+    val border: Color,
 )
 
 val LocalKeyboardColors = staticCompositionLocalOf { darkKeyboardColors }
@@ -108,29 +120,31 @@ val LocalLayoutVariants = staticCompositionLocalOf<Map<Char, List<Char>>> { empt
 val LocalBufferState = staticCompositionLocalOf { "" }
 
 val darkKeyboardColors = KeyboardColors(
-    bg = Color(0xFF1B1C1E),
-    keyChar = Color(0xFF303135),
-    keySpecial = Color(0xFF212125),
-    keyText = Color(0xFFF1F0F3),
-    lavender = Color(0xFFD7D4E5),
-    lavenderText = Color(0xFF1B1C1E),
+    bg = Color(0xFF0D0D10),
+    keyChar = Color(0xFF1F1F26),
+    keySpecial = Color(0xFF16161B),
+    keyText = Color(0xFFF4F4F6),
+    lavender = Color(0xFFF4F4F6),
+    lavenderText = Color(0xFF111114),
     encryptOn = Color(0xFF4CAF50),
-    previewBg = Color(0xFF252527),
-    statusText = Color(0xFF8A8A8E),
-    toolbarPill = Color(0xFF2C2C30),
+    previewBg = Color(0xFF16161B),
+    statusText = Color(0xFF93939E),
+    toolbarPill = Color(0xFF1F1F26),
+    border = Color(0xFF26262F),
 )
 
 val lightKeyboardColors = KeyboardColors(
-    bg = Color(0xFFF5F5F5),
-    keyChar = Color(0xFFE0E0E0),
-    keySpecial = Color(0xFFD0D0D0),
-    keyText = Color(0xFF1C1B1F),
-    lavender = Color(0xFF6750A4),
+    bg = Color(0xFFF6F6F8),
+    keyChar = Color(0xFFFFFFFF),
+    keySpecial = Color(0xFFE7E7EC),
+    keyText = Color(0xFF111114),
+    lavender = Color(0xFF111114),
     lavenderText = Color(0xFFFFFFFF),
     encryptOn = Color(0xFF2E7D32),
-    previewBg = Color(0xFFE8E8E8),
-    statusText = Color(0xFF6B6B6F),
-    toolbarPill = Color(0xFFDADADA),
+    previewBg = Color(0xFFFFFFFF),
+    statusText = Color(0xFF72727B),
+    toolbarPill = Color(0xFFFFFFFF),
+    border = Color(0xFFE7E7EC),
 )
 
 private val H_PAD = 6.dp
@@ -184,10 +198,13 @@ fun KeyboardScreen(
     showDecryptPopup: Boolean = false,
     decryptPayloadInput: String = "",
     decryptResult: String? = null,
+    decryptIsError: Boolean = false,
     isDecrypting: Boolean = false,
+    isEncrypting: Boolean = false,
     onToggleDecryptPopup: () -> Unit = {},
     onDecryptPayloadInputChange: (String) -> Unit = {},
-    onDecryptPayload: () -> Unit = {}
+    onDecryptPayload: () -> Unit = {},
+    onPasteAndDecrypt: () -> Unit = {}
 ) {
     val colors = if (isSystemInDarkTheme()) darkKeyboardColors else lightKeyboardColors
 
@@ -197,7 +214,8 @@ fun KeyboardScreen(
         modifier = modifier
             .fillMaxWidth()
             .background(colors.bg)
-            .padding(top = 4.dp, bottom = 48.dp)
+            .navigationBarsPadding()
+            .padding(top = 4.dp, bottom = 8.dp)
     ) {
         Toolbar(
             selectedContact = selectedContact,
@@ -211,21 +229,28 @@ fun KeyboardScreen(
             onToggleDecryptPopup = onToggleDecryptPopup
         )
 
-        if (showDecryptPopup) {
+        AnimatedVisibility(
+            visible = showDecryptPopup,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(100))
+        ) {
             DecryptPopupForm(
                 input = decryptPayloadInput,
                 onInputChange = onDecryptPayloadInputChange,
                 onDecrypt = onDecryptPayload,
+                onPasteAndDecrypt = onPasteAndDecrypt,
                 isDecrypting = isDecrypting,
                 result = decryptResult,
+                isError = decryptIsError,
                 onClose = onToggleDecryptPopup
             )
         }
 
-        PreviewBar()
+        PreviewBar(isEncryptMode = isEncryptMode)
 
         StatusBar(
             selectedContact = selectedContact,
+            isEncryptMode = isEncryptMode,
             layoutNameResId = currentLayout.nameResId
         )
 
@@ -261,6 +286,7 @@ fun KeyboardScreen(
                     layout = currentLayout,
                     hasContact = selectedContact != null,
                     isEncryptMode = isEncryptMode,
+                    isEncrypting = isEncrypting,
                     currentLanguageCode = currentLanguageCode,
                     onKeyPress = onKeyPress,
                     onToggleEmoji = onToggleEmoji,
@@ -299,29 +325,51 @@ private fun Toolbar(
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 6.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(CircleShape)
                     .background(c.toolbarPill)
+                    .border(1.dp, c.border, CircleShape)
                     .clickable { expanded = true }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = stringResource(R.string.keyboard_to_label),
-                        fontSize = 13.sp,
-                        color = c.statusText
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    if (selectedContact != null) {
+                        val dotColor = when {
+                            selectedContact.keyChanged -> Color(0xFFEF5350)
+                            selectedContact.status == "verified" -> c.encryptOn
+                            else -> Color(0xFF60A5FA)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        Text(
+                            text = stringResource(R.string.keyboard_to_label),
+                            fontSize = 13.sp,
+                            color = c.statusText
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(
                         text = selectedContact?.displayName ?: "\u2014",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = c.keyText,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -340,6 +388,7 @@ private fun Toolbar(
                     Column(
                         modifier = Modifier
                             .widthIn(min = 180.dp, max = 260.dp)
+                            .heightIn(max = 220.dp)
                             .clip(RoundedCornerShape(CORNER))
                             .background(c.toolbarPill)
                             .padding(4.dp)
@@ -398,16 +447,21 @@ private fun Toolbar(
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(if (isEncryptMode) c.encryptOn.copy(alpha = 0.15f) else c.toolbarPill)
+                .clip(CircleShape)
+                .background(if (isEncryptMode) c.encryptOn.copy(alpha = 0.16f) else c.toolbarPill)
+                .border(
+                    1.dp,
+                    if (isEncryptMode) c.encryptOn.copy(alpha = 0.45f) else c.border,
+                    CircleShape
+                )
                 .clickable(onClick = onToggleEncryptMode)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = if (isEncryptMode) stringResource(R.string.keyboard_encrypt_on) else stringResource(R.string.keyboard_encrypt_off),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = if (isEncryptMode) c.encryptOn else c.statusText,
                 textAlign = TextAlign.Center
             )
@@ -417,35 +471,41 @@ private fun Toolbar(
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(20.dp))
-                .background(if (showDecryptPopup) c.encryptOn.copy(alpha = 0.15f) else c.toolbarPill)
+                .clip(CircleShape)
+                .background(if (showDecryptPopup) c.encryptOn.copy(alpha = 0.16f) else c.toolbarPill)
+                .border(
+                    1.dp,
+                    if (showDecryptPopup) c.encryptOn.copy(alpha = 0.45f) else c.border,
+                    CircleShape
+                )
                 .clickable(onClick = onToggleDecryptPopup)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = stringResource(R.string.keyboard_decrypt_label),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = if (showDecryptPopup) c.encryptOn else c.statusText,
                 textAlign = TextAlign.Center
             )
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(6.dp))
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(CORNER))
-                .background(c.keySpecial)
+                .clip(CircleShape)
+                .background(c.toolbarPill)
+                .border(1.dp, c.border, CircleShape)
                 .clickable(onClick = onPaste)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = stringResource(R.string.keyboard_paste),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = c.keyText,
                 textAlign = TextAlign.Center
             )
@@ -458,17 +518,20 @@ private fun DecryptPopupForm(
     input: String,
     onInputChange: (String) -> Unit,
     onDecrypt: () -> Unit,
+    onPasteAndDecrypt: () -> Unit,
     isDecrypting: Boolean,
     result: String?,
+    isError: Boolean,
     onClose: () -> Unit
 ) {
     val c = LocalKeyboardColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = H_PAD)
-            .clip(RoundedCornerShape(CORNER))
+            .padding(horizontal = H_PAD, vertical = 4.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(c.previewBg)
+            .border(1.dp, c.border, RoundedCornerShape(18.dp))
             .padding(10.dp)
     ) {
         Row(
@@ -478,14 +541,51 @@ private fun DecryptPopupForm(
             OutlinedTextField(
                 value = input,
                 onValueChange = onInputChange,
-                placeholder = { Text(stringResource(R.string.keyboard_decrypt_hint), fontSize = 13.sp) },
+                placeholder = { Text(stringResource(R.string.keyboard_decrypt_hint), fontSize = 13.sp, color = c.statusText) },
+                trailingIcon = if (input.isNotEmpty()) {
+                    {
+                        Text(
+                            text = "\u2715",
+                            fontSize = 14.sp,
+                            color = c.statusText,
+                            modifier = Modifier
+                                .clickable { onInputChange("") }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else null,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = c.keySpecial,
+                    unfocusedContainerColor = c.keySpecial,
+                    focusedBorderColor = c.lavender,
+                    unfocusedBorderColor = c.border,
+                    focusedTextColor = c.keyText,
+                    unfocusedTextColor = c.keyText
+                ),
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 textStyle = TextStyle(fontSize = 13.sp, color = c.keyText)
             )
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(CORNER))
+                    .clip(CircleShape)
+                    .background(c.keySpecial)
+                    .border(1.dp, c.border, CircleShape)
+                    .clickable(enabled = !isDecrypting) { onPasteAndDecrypt() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.keyboard_paste),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.keyText
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
                     .background(if (input.isBlank()) c.keySpecial else c.encryptOn)
                     .clickable(enabled = input.isNotBlank() && !isDecrypting) { onDecrypt() }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -513,7 +613,7 @@ private fun DecryptPopupForm(
                 Text(
                     text = result,
                     fontSize = 13.sp,
-                    color = if (result.startsWith("Decrypted:")) c.encryptOn else Color(0xFFEF5350),
+                    color = if (!isError) c.encryptOn else Color(0xFFEF5350),
                     modifier = Modifier.weight(1f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
@@ -539,18 +639,29 @@ private fun DecryptPopupForm(
 }
 
 @Composable
-private fun PreviewBar() {
+private fun PreviewBar(isEncryptMode: Boolean) {
     val buffer = LocalBufferState.current
     val c = LocalKeyboardColors.current
     val screenWidthDp = currentScreenWidthDp()
     val scrollState = rememberScrollState()
+
+    LaunchedEffect(buffer.length) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
+
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(scaledPreviewHeight(screenWidthDp))
             .padding(horizontal = H_PAD)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(c.previewBg)
+            .border(
+                1.dp,
+                if (isEncryptMode) c.encryptOn.copy(alpha = 0.55f) else c.border,
+                shape
+            )
             .horizontalScroll(scrollState)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart
@@ -576,6 +687,7 @@ private fun PreviewBar() {
 @Composable
 private fun StatusBar(
     selectedContact: ContactInfo?,
+    isEncryptMode: Boolean,
     layoutNameResId: Int
 ) {
     val c = LocalKeyboardColors.current
@@ -606,10 +718,15 @@ private fun StatusBar(
             Spacer(Modifier.width(4.dp))
         }
         Text(
-            text = stringResource(layoutNameResId),
+            text = if (isEncryptMode && selectedContact == null) {
+                "${stringResource(layoutNameResId)} · ${stringResource(R.string.keyboard_select_contact_hint)}"
+            } else {
+                stringResource(layoutNameResId)
+            },
             fontSize = 11.sp,
             color = c.statusText,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
     }
@@ -717,6 +834,7 @@ private fun BottomRow(
     layout: KeyboardLayout,
     hasContact: Boolean,
     isEncryptMode: Boolean,
+    isEncrypting: Boolean,
     currentLanguageCode: String,
     onKeyPress: (String) -> Unit,
     onToggleEmoji: () -> Unit,
@@ -732,7 +850,7 @@ private fun BottomRow(
     val totalWeight = 9f
     val currentOnCycleLanguage by rememberUpdatedState(onCycleLanguage)
     val currentOnCycleLanguageBackward by rememberUpdatedState(onCycleLanguageBackward)
-    val canEncrypt = if (isEncryptMode) hasContact else true
+    val canEncrypt = !isEncrypting && if (isEncryptMode) hasContact else true
     val langLabel = if (layout.isSymbols) stringResource(R.string.keyboard_show_alpha) else stringResource(R.string.keyboard_show_symbols)
 
     Row(
@@ -850,9 +968,11 @@ private fun BottomRow(
                 .height(bh)
                 .clip(CircleShape)
                 .background(
-                    if (canEncrypt) {
-                        if (isEncryptMode) c.encryptOn else c.lavender
-                    } else c.lavender
+                    when {
+                        isEncryptMode && hasContact -> c.encryptOn
+                        isEncryptMode && !hasContact -> c.keySpecial
+                        else -> c.lavender
+                    }
                 )
                 .clickable(enabled = canEncrypt) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -860,14 +980,24 @@ private fun BottomRow(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = if (isEncryptMode) "\uD83D\uDD12" else "\u2709\uFE0F",
-                fontSize = 16.sp,
-                color = if (canEncrypt) {
-                    if (isEncryptMode) Color.White else c.lavenderText
-                } else c.lavenderText,
-                textAlign = TextAlign.Center
-            )
+            if (isEncrypting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+            } else {
+                Text(
+                    text = if (isEncryptMode) "\uD83D\uDD12" else "\u21B5",
+                    fontSize = 18.sp,
+                    color = when {
+                        isEncryptMode && hasContact -> Color.White
+                        isEncryptMode && !hasContact -> c.statusText.copy(alpha = 0.5f)
+                        else -> c.lavenderText
+                    },
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -890,12 +1020,19 @@ private fun KeyButton(
         } else emptyList()
     }
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val keyShape = RoundedCornerShape(CORNER)
+
     Box(
         modifier = modifier
             .height(keyHeight)
-            .clip(RoundedCornerShape(CORNER))
-            .background(c.keyChar)
+            .clip(keyShape)
+            .background(if (isPressed) c.keySpecial else c.keyChar)
+            .border(1.dp, c.border, keyShape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSelectKey(label)

@@ -3,6 +3,7 @@ package org.cyphr.app
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.cyphr.app.crypto.CryptoFeatureFlag
+import org.cyphr.app.crypto.ExchangeBlob
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -117,5 +118,36 @@ class CryptoViewModelTest {
         val updated = profiles.find { it.uuid == CryptoState.DEFAULT_PROFILE_UUID }
         assertNotNull(updated)
         assertEquals("New Name", updated!!.displayName)
+    }
+
+    @Test
+    fun rotateKeysUpdatesCachedEpochInExchangeBlob() {
+        viewModel.initialize(context)
+        val beforeBlob = ExchangeBlob.parse(viewModel.getMyExchangeBlob()!!)!!
+        assertTrue(viewModel.rotateKeys(context))
+        val afterBlob = ExchangeBlob.parse(viewModel.getMyExchangeBlob()!!)!!
+        assertEquals(beforeBlob.keyEpoch + 1, afterBlob.keyEpoch)
+    }
+
+    @Test
+    fun switchProfileClearsSelectedContact() {
+        viewModel.initialize(context)
+        viewModel.createProfile(context, "profile-2", "Second")
+        AppSettings.setSelectedContactUuid(context, "contact-1", "Alice")
+        assertTrue(viewModel.switchProfile(context, CryptoState.DEFAULT_PROFILE_UUID))
+        assertNull(AppSettings.getSelectedContactUuid(context))
+    }
+
+    @Test
+    fun initializeFailsClosedWhenExistingKeysetIsUnreadable() {
+        val keyFile = java.io.File(context.filesDir, "cyphr/profiles/${CryptoState.DEFAULT_PROFILE_UUID}/keyset.bin")
+        keyFile.parentFile?.mkdirs()
+        val corruptBytes = ByteArray(64) { 0x5A.toByte() }
+        keyFile.writeBytes(corruptBytes)
+
+        viewModel.initialize(context)
+        assertTrue(viewModel.initializationState is InitializationState.Error)
+        assertNull(viewModel.profileKeysetBytes)
+        assertArrayEquals(corruptBytes, keyFile.readBytes())
     }
 }

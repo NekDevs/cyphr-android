@@ -1,7 +1,9 @@
 package org.cyphr.app
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,7 +15,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class HomeScreenTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val composePair = createCyphrComposeRule()
+    val rule = composePair.first
+    @get:Rule val chain = composePair.second
 
     @Test
     fun heroSectionShowsAppName() {
@@ -22,7 +26,7 @@ class HomeScreenTest {
 
     @Test
     fun tappingProfiles_navigatesToProfiles() {
-        rule.onNodeWithText("Profiles").performClick()
+        rule.onAllNodesWithText("Profiles").onFirst().performClick()
         rule.onNodeWithText("Active profile").assertIsDisplayed()
     }
 
@@ -34,7 +38,7 @@ class HomeScreenTest {
 
     @Test
     fun tappingContacts_navigatesToContacts() {
-        rule.onNodeWithText("Contacts").performClick()
+        rule.onAllNodesWithText("Contacts").onFirst().performClick()
         rule.onNodeWithText("Add a contact").assertIsDisplayed()
     }
 
@@ -52,13 +56,13 @@ class HomeScreenTest {
 
     @Test
     fun tappingMessageLog_navigatesToMessageLog() {
-        rule.onNodeWithText("Message Log").performClick()
+        rule.onAllNodesWithText("Message Log").onFirst().performClick()
         rule.onNodeWithText("Message log").assertIsDisplayed()
     }
 
     @Test
     fun tappingSettings_navigatesToSettings() {
-        rule.onNodeWithText("Settings").performClick()
+        rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Require biometric unlock").assertIsDisplayed()
     }
 }

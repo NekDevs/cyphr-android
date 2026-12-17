@@ -1,7 +1,7 @@
 package org.cyphr.app
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -14,7 +14,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @LargeTest
 class ProfileScreenTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val composePair = createCyphrComposeRule()
+    val rule = composePair.first
+    @get:Rule val chain = composePair.second
 
     @Test
     fun activeProfileIsDisplayed() {
@@ -33,7 +35,7 @@ class ProfileScreenTest {
     @Test
     fun backFromProfiles_returnsToHome() {
         rule.onNodeWithText("Profiles").performClick()
-        rule.onNodeWithText("Back").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
         rule.onNodeWithText("Cyphr").assertIsDisplayed()
     }
 }

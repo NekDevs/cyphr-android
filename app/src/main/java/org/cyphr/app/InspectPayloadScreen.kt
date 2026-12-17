@@ -1,36 +1,42 @@
 package org.cyphr.app
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,8 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,194 +62,152 @@ import org.cyphr.app.crypto.ExchangeBlob
 import org.cyphr.app.crypto.MessageLogStore
 import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
-import org.cyphr.app.crypto.PayloadDecoder
-import org.cyphr.app.crypto.ProfileKeyManager
+import org.cyphr.app.crypto.PayloadDecryptOutcome
+import org.cyphr.app.crypto.PayloadDecryptor
+import org.cyphr.app.crypto.ReplayProtectionStore
 import org.cyphr.app.crypto.StoredMessage
 import org.cyphr.app.crypto.CyphrConstants
+import org.cyphr.app.ui.CyphrCard
+import org.cyphr.app.ui.CyphrNestedCard
+import org.cyphr.app.ui.CyphrOutlinedPillButton
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.CyphrTopBar
 import org.cyphr.app.ui.MaxWidthBox
+import org.cyphr.app.ui.cyphrTextFieldColors
 import org.cyphr.app.ui.theme.CyphrTheme
+import org.cyphr.app.ui.theme.CyphrTokens
 import java.time.Instant
 import java.util.UUID
 
-private data class InspectResult(
-    val decoded: DecodedPayload?,
-    val decryptingProfileUuid: String?,
-    val matchedProfileName: String?,
-    val senderName: String?,
-    val senderFingerprint: String?,
-    val activeKeyset: ByteArray?,
-    val replayRejected: Boolean = false,
-    val senderKeyChanged: Boolean = false,
-    val senderStatus: String? = null
-)
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
+    val tokens = CyphrTokens
     var payloadInput by rememberSaveable { mutableStateOf("") }
     var contactNameInput by rememberSaveable { mutableStateOf("") }
-    var isLoading by rememberSaveable { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
     var inspectResult by remember { mutableStateOf<String?>(null) }
+    var inspectError by remember { mutableStateOf<String?>(null) }
+    var inspectProfileLabel by remember { mutableStateOf<String?>(null) }
+    var inspectSenderLabel by remember { mutableStateOf<String?>(null) }
+    var inspectSenderIsWarning by remember { mutableStateOf(false) }
     var lastDecoded by remember { mutableStateOf<DecodedPayload?>(null) }
     var lastProfileUuid by remember { mutableStateOf<String?>(null) }
     var lastProfileName by remember { mutableStateOf<String?>(null) }
     var lastSenderName by remember { mutableStateOf<String?>(null) }
     var lastSenderFingerprint by remember { mutableStateOf<String?>(null) }
+    var lastSenderContactUuid by remember { mutableStateOf<String?>(null) }
+    var isSavedToLog by remember { mutableStateOf(false) }
     var showSaveContactDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var autoClearJob by remember { mutableStateOf<Job?>(null) }
 
     @Suppress("LocalContextGetResourceValueCall")
     suspend fun performInspect() {
         if (payloadInput.isBlank()) {
             inspectResult = null
+            inspectError = null
+            inspectProfileLabel = null
+            inspectSenderLabel = null
+            inspectSenderIsWarning = false
             lastDecoded = null
             return
         }
 
+        val activeUuid = CryptoState.activeProfileUuid
         val activeKeyset = CryptoState.profileKeysetBytes
-        val result = withContext(Dispatchers.IO) {
-            var decoded: DecodedPayload? = null
-            var decryptingProfileUuid: String? = null
-            var matchedProfileName: String? = null
-
-            if (activeKeyset != null) {
-                decoded = PayloadDecoder.decodePayload(
-                    encodedPayload = payloadInput,
-                    recipientKeysetBytes = activeKeyset
-                )
-                if (decoded != null) {
-                    decryptingProfileUuid = CryptoState.activeProfileUuid
-                }
-
-                if (decoded == null) {
-                    val prevKeyset = ProfileKeyManager.loadPreviousProfileKeys(
-                        context, CryptoState.activeProfileUuid
-                    )
-                    if (prevKeyset != null) {
-                        decoded = PayloadDecoder.decodePayload(
-                            encodedPayload = payloadInput,
-                            recipientKeysetBytes = prevKeyset
-                        )
-                        if (decoded != null) {
-                            decryptingProfileUuid = CryptoState.activeProfileUuid
-                        }
-                    }
-                }
-            }
-
-            if (decoded == null) {
-                val allUuids = ProfileKeyManager.listAllProfileUuids(context)
-                val activeUuid = CryptoState.activeProfileUuid
-                for (uuid in allUuids) {
-                    if (uuid == activeUuid) continue
-
-                    val keys = ProfileKeyManager.loadProfileKeys(context, uuid)
-                    if (keys != null) {
-                        val res = PayloadDecoder.decodePayload(
-                            encodedPayload = payloadInput,
-                            recipientKeysetBytes = keys
-                        )
-                        if (res != null) {
-                            decoded = res
-                            decryptingProfileUuid = uuid
-                            val meta = ProfileKeyManager.loadProfileMetadata(context, uuid)
-                            matchedProfileName = meta?.optString("displayName", uuid) ?: uuid
-                            break
-                        }
-                    }
-
-                    val prevKeys = ProfileKeyManager.loadPreviousProfileKeys(context, uuid)
-                    if (prevKeys != null) {
-                        val res = PayloadDecoder.decodePayload(
-                            encodedPayload = payloadInput,
-                            recipientKeysetBytes = prevKeys
-                        )
-                        if (res != null) {
-                            decoded = res
-                            decryptingProfileUuid = uuid
-                            val meta = ProfileKeyManager.loadProfileMetadata(context, uuid)
-                            matchedProfileName = meta?.optString("displayName", uuid) ?: uuid
-                            break
-                        }
-                    }
-                }
-            }
-
-            val senderName: String?
-            val senderFingerprint: String?
-            var replayRejected = false
-            var senderKeyChanged = false
-            var senderStatus: String? = null
-            if (decryptingProfileUuid != null && decoded != null) {
-                val check = ContactKeyStore.resolveAndCheckReplay(
-                    context, decryptingProfileUuid, decoded
-                )
-                replayRejected = check.replayRejected
-                senderName = check.senderName
-                senderFingerprint = check.senderFingerprint
-                senderKeyChanged = check.keyChanged
-                senderStatus = check.status
-            } else {
-                senderName = null
-                senderFingerprint = null
-            }
-
-            InspectResult(
-                decoded = if (replayRejected) null else decoded,
-                decryptingProfileUuid = if (replayRejected) null else decryptingProfileUuid,
-                matchedProfileName = if (replayRejected) null else matchedProfileName,
-                senderName = if (replayRejected) null else senderName,
-                senderFingerprint = if (replayRejected) null else senderFingerprint,
-                activeKeyset = activeKeyset,
-                replayRejected = replayRejected,
-                senderKeyChanged = if (replayRejected) false else senderKeyChanged,
-                senderStatus = if (replayRejected) null else senderStatus
+        val outcome = withContext(Dispatchers.IO) {
+            PayloadDecryptor.decryptAcrossProfiles(
+                context = context,
+                encodedPayload = payloadInput,
+                activeProfileUuid = activeUuid,
+                activeKeysetBytes = activeKeyset
             )
         }
 
-        val decoded = result.decoded
-        lastDecoded = decoded
-        lastProfileUuid = result.decryptingProfileUuid
-        lastProfileName = result.matchedProfileName
-        lastSenderName = result.senderName
-        lastSenderFingerprint = result.senderFingerprint
+        when (outcome) {
+            is PayloadDecryptOutcome.Success -> {
+                isSavedToLog = false
+                inspectError = null
+                val decoded = outcome.decoded
+                val matchedProfileName = if (outcome.usedActiveProfile) null else outcome.profileDisplayName
+                lastDecoded = decoded
+                lastProfileUuid = outcome.profileUuid
+                lastProfileName = matchedProfileName
+                lastSenderName = outcome.senderCheck.senderName
+                lastSenderFingerprint = outcome.senderCheck.senderFingerprint
+                lastSenderContactUuid = outcome.senderCheck.senderContactUuid
 
-        inspectResult = if (result.replayRejected) {
-            context.getString(R.string.inspect_replay_detected)
-        } else if (decoded != null) {
-            val profileLine = if (result.matchedProfileName != null) {
-                "${context.getString(R.string.inspect_decrypted_with, result.matchedProfileName)}\n"
-            } else {
-                ""
-            }
-            val senderBlock = if (result.decryptingProfileUuid != null) {
-                if (result.senderName != null) {
+                inspectProfileLabel = matchedProfileName?.let {
+                    context.getString(R.string.inspect_decrypted_with, it)
+                }
+                if (outcome.senderCheck.senderName != null) {
                     val qualifier = when {
-                        result.senderKeyChanged -> context.getString(R.string.inspect_unverified_key_changed)
-                        result.senderStatus != "verified" -> context.getString(R.string.inspect_unverified)
+                        outcome.senderCheck.keyChanged -> context.getString(R.string.inspect_unverified_key_changed)
+                        outcome.senderCheck.status != "verified" -> context.getString(R.string.inspect_unverified)
                         else -> ""
                     }
-                    context.getString(R.string.inspect_from_prefix, result.senderName, qualifier)
-                } else if (result.senderFingerprint != null) {
-                    "${context.getString(R.string.inspect_from_unknown, result.senderFingerprint)}\n"
-                } else ""
-            } else ""
-            "${profileLine}${senderBlock}${context.getString(R.string.inspect_counter_prefix, decoded.replayCounter)}${context.getString(R.string.inspect_message_prefix, decoded.messageText.decodeToString())}"
-        } else if (result.activeKeyset == null) {
-            context.getString(R.string.inspect_no_keys)
-        } else {
-            context.getString(R.string.inspect_decryption_failed)
+                    inspectSenderLabel = context.getString(R.string.inspect_from_prefix, outcome.senderCheck.senderName, qualifier).trimEnd('\n')
+                    inspectSenderIsWarning = outcome.senderCheck.keyChanged || outcome.senderCheck.status != "verified"
+                } else if (outcome.senderCheck.senderFingerprint != null) {
+                    inspectSenderLabel = context.getString(R.string.inspect_from_unknown, outcome.senderCheck.senderFingerprint)
+                    inspectSenderIsWarning = true
+                } else {
+                    inspectSenderLabel = null
+                    inspectSenderIsWarning = false
+                }
+                inspectResult = decoded.messageText.decodeToString()
+            }
+            PayloadDecryptOutcome.ReplayRejected -> {
+                isSavedToLog = false
+                lastDecoded = null
+                lastProfileUuid = null
+                lastProfileName = null
+                lastSenderName = null
+                lastSenderFingerprint = null
+                lastSenderContactUuid = null
+                inspectProfileLabel = null
+                inspectSenderLabel = null
+                inspectSenderIsWarning = false
+                inspectResult = null
+                inspectError = context.getString(R.string.inspect_replay_detected)
+            }
+            PayloadDecryptOutcome.NoProfileKeys -> {
+                isSavedToLog = false
+                lastDecoded = null
+                lastProfileUuid = null
+                lastProfileName = null
+                lastSenderName = null
+                lastSenderFingerprint = null
+                lastSenderContactUuid = null
+                inspectProfileLabel = null
+                inspectSenderLabel = null
+                inspectSenderIsWarning = false
+                inspectResult = null
+                inspectError = context.getString(R.string.inspect_no_keys)
+            }
+            PayloadDecryptOutcome.Failed -> {
+                isSavedToLog = false
+                lastDecoded = null
+                lastProfileUuid = null
+                lastProfileName = null
+                lastSenderName = null
+                lastSenderFingerprint = null
+                lastSenderContactUuid = null
+                inspectProfileLabel = null
+                inspectSenderLabel = null
+                inspectSenderIsWarning = false
+                inspectResult = null
+                inspectError = context.getString(R.string.inspect_decryption_failed)
+            }
         }
     }
 
-    LaunchedEffect(Unit) {
-        val pending = PendingPayload.payload
+    LaunchedEffect(PendingPayload.inspectTrigger) {
+        val pending = PendingPayload.inspectPayload
         if (pending != null) {
             payloadInput = pending
-            PendingPayload.payload = null
+            PendingPayload.inspectPayload = null
             performInspect()
         }
     }
@@ -279,51 +241,63 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                 TextButton(onClick = {
                     val name = contactNameInput.ifBlank { defaultName }
                     val senderKey = decoded.senderPublicKeyBytes ?: return@TextButton
-                    val senderFingerprint = org.cyphr.app.crypto.ExchangeBlob.fingerprint(senderKey)
+                    val senderFingerprint = ExchangeBlob.fingerprint(senderKey)
                     @Suppress("LocalContextGetResourceValueCall")
                     scope.launch {
                         try {
-                            val (contactUuid, verificationStatus) = withContext(Dispatchers.IO) {
-                                val profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid
+                            val profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid
+                            val contactUuid = withContext(Dispatchers.IO) {
                                 val existingUuid = ContactKeyStore.findContactByFingerprint(
                                     context, profileUuid, senderFingerprint
                                 )
                                 val existing = existingUuid?.let {
                                     ContactKeyStore.getContact(context, profileUuid, it)
                                 }
-                                Pair(
-                                    existingUuid ?: UUID.randomUUID().toString(),
-                                    existing?.status ?: "unverified"
-                                )
-                            }
-                            withContext(Dispatchers.IO) {
+                                val targetUuid = existingUuid ?: UUID.randomUUID().toString()
+                                val verificationStatus = existing?.status ?: "unverified"
                                 ContactKeyStore.saveContactWithFullMetadata(
                                     context = context,
-                                    profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid,
-                                    contactUuid = contactUuid,
+                                    profileUuid = profileUuid,
+                                    contactUuid = targetUuid,
                                     displayName = name,
                                     publicKeyBytes = senderKey,
-                                    algorithmTag = org.cyphr.app.crypto.ExchangeBlob.ALGORITHM_TAG,
+                                    algorithmTag = ExchangeBlob.ALGORITHM_TAG,
                                     keyEpoch = decoded.keyEpoch,
                                     fingerprint = senderFingerprint,
                                     verificationStatus = verificationStatus
                                 )
+                                ReplayProtectionStore.acceptReceivedCounter(
+                                    context, profileUuid, targetUuid, decoded.replayCounter
+                                )
+                                targetUuid
                             }
-                        myBlobForClipboard?.let { myBlob ->
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(
-                                @Suppress("LocalContextGetResourceValueCall")
-                            ClipData.newPlainText(context.getString(R.string.share_label), myBlob).markSensitiveIfSupported()
+                            lastSenderName = name
+                            lastSenderContactUuid = contactUuid
+                            inspectSenderLabel = context.getString(
+                                R.string.inspect_from_prefix,
+                                name,
+                                context.getString(R.string.inspect_unverified)
+                            ).trimEnd('\n')
+                            inspectSenderIsWarning = true
+                            showSaveContactDialog = false
+                            contactNameInput = ""
+                            @Suppress("LocalContextGetResourceValueCall")
+                            val action = snackbarHostState.showSnackbar(
+                                message = context.getString(R.string.contacts_saved_short),
+                                actionLabel = myBlobForClipboard?.let { context.getString(R.string.contacts_copy_my_key) }
                             )
+                            if (action == SnackbarResult.ActionPerformed && myBlobForClipboard != null) {
+                                ClipboardAutoClear.copySensitiveAndScheduleClear(
+                                    context = context,
+                                    label = context.getString(R.string.share_label),
+                                    text = myBlobForClipboard
+                                )
+                                snackbarHostState.showSnackbar(context.getString(R.string.contacts_my_key_copied))
+                            }
+                        } catch (e: Exception) {
+                            @Suppress("LocalContextGetResourceValueCall")
+                            snackbarHostState.showSnackbar(context.getString(R.string.contacts_save_error, e.message))
                         }
-                        showSaveContactDialog = false
-                        contactNameInput = ""
-                        @Suppress("LocalContextGetResourceValueCall")
-                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.contacts_saved)) }
-                    } catch (e: Exception) {
-                        @Suppress("LocalContextGetResourceValueCall")
-                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.contacts_save_error, e.message)) }
-                    }
                     }
                 }) {
                     Text(stringResource(R.string.inspect_save))
@@ -342,41 +316,49 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = tokens.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.inspect_title)) },
-                navigationIcon = {
-                    TextButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.inspect_back))
-                    }
-                }
+            CyphrTopBar(
+                title = stringResource(R.string.inspect_title),
+                onNavigateBack = onNavigateBack
             )
         }
     ) { innerPadding ->
         MaxWidthBox(modifier = Modifier.padding(innerPadding)) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .imePadding()
-                    .padding(16.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
             OutlinedTextField(
                 value = payloadInput,
                 onValueChange = { payloadInput = it },
                 label = { Text(stringResource(R.string.inspect_input_label)) },
+                shape = RoundedCornerShape(18.dp),
+                colors = cyphrTextFieldColors(),
+                trailingIcon = {
+                    if (payloadInput.isNotEmpty()) {
+                        IconButton(onClick = { payloadInput = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = stringResource(R.string.inspect_clear)
+                            )
+                        }
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 4,
                 singleLine = false
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            OutlinedButton(
+            CyphrOutlinedPillButton(
+                text = stringResource(R.string.inspect_paste_button),
                 onClick = {
                     @Suppress("LocalContextGetResourceValueCall")
                     scope.launch {
@@ -401,38 +383,58 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.inspect_paste_button))
-            }
+            )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Button(
+            CyphrPrimaryPillButton(
+                text = stringResource(R.string.inspect_button),
+                isLoading = isLoading,
                 onClick = {
                     isLoading = true
                     scope.launch {
-                        delay(1)
-                        performInspect()
-                        isLoading = false
+                        try {
+                            delay(1)
+                            performInspect()
+                        } finally {
+                            isLoading = false
+                        }
                     }
                 },
                 enabled = CryptoFeatureFlag.isEnabled && payloadInput.isNotBlank() && !isLoading,
                 modifier = Modifier.fillMaxWidth()
+            )
+
+            val errorMsg = inspectError
+            AnimatedVisibility(
+                visible = errorMsg != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120))
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                if (errorMsg != null) {
+                    Column {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        CyphrCard(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.dangerFg,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
                 }
-                Text(stringResource(R.string.inspect_button))
             }
 
+            AnimatedVisibility(
+                visible = inspectResult != null,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120))
+            ) {
             if (inspectResult != null) {
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedCard(
+                Column {
+                Spacer(modifier = Modifier.height(14.dp))
+                CyphrCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -443,65 +445,68 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                         ) {
                             Text(
                                 text = stringResource(R.string.inspect_decoded_title),
-                                style = MaterialTheme.typography.titleSmall
+                                style = MaterialTheme.typography.titleSmall,
+                                color = tokens.ink
                             )
                             TextButton(
                                 onClick = {
-                                    val messageText = lastDecoded?.messageText?.decodeToString() ?: inspectResult
-                                    @Suppress("LocalContextGetResourceValueCall")
-                                    val clip = ClipData.newPlainText(context.getString(R.string.clipboard_cyphr_decoded), messageText)
-                                        .markSensitiveIfSupported()
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(clip)
-                                    autoClearJob?.cancel()
-                                    autoClearJob = scope.launch {
+                                    val messageText = inspectResult
+                                    if (messageText != null) {
                                         @Suppress("LocalContextGetResourceValueCall")
-                                        snackbarHostState.showSnackbar(context.getString(R.string.inspect_copied))
-                                        delay(30_000L)
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.clearPrimaryClip()
+                                        ClipboardAutoClear.copySensitiveAndScheduleClear(
+                                            context = context,
+                                            label = context.getString(R.string.clipboard_cyphr_decoded),
+                                            text = messageText
+                                        )
+                                        scope.launch {
+                                            @Suppress("LocalContextGetResourceValueCall")
+                                            snackbarHostState.showSnackbar(context.getString(R.string.inspect_copied))
+                                        }
                                     }
                                 }
                             ) {
                                 Text(stringResource(R.string.inspect_copy_button))
                             }
-                            val decoded = lastDecoded
-                            if (decoded != null) {
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            try {
-                                                val profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid ?: return@launch
-                                                val epochMeta = withContext(Dispatchers.IO) {
-                                                    ProfileKeyManager.loadProfileMetadata(context, profileUuid)
-                                                }
-                                                val epoch = epochMeta?.optInt("keyEpoch", 1) ?: 1
-                                                val msg = StoredMessage(
-                                                    messageId = UUID.randomUUID().toString(),
-                                                    profileUuid = profileUuid,
-                                                    senderContactUuid = null,
-                                                    senderDisplayName = lastSenderName,
-                                                    senderFingerprint = lastSenderFingerprint,
-                                                    replayCounter = decoded.replayCounter,
-                                                    messageText = decoded.messageText.decodeToString(),
-                                                    rawPayload = payloadInput,
-                                                    decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
-                                                    keyEpoch = epoch
-                                                )
-                                                withContext(Dispatchers.IO) {
-                                                    MessageLogStore.saveMessage(context, msg)
-                                                }
-                                                @Suppress("LocalContextGetResourceValueCall")
-                                                snackbarHostState.showSnackbar(context.getString(R.string.inspect_message_saved))
-                                            } catch (e: Exception) {
-                                                @Suppress("LocalContextGetResourceValueCall")
-                                                snackbarHostState.showSnackbar(context.getString(R.string.transform_save_error, e.message))
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    Text(stringResource(R.string.inspect_save))
-                                }
+                        }
+                        if (inspectProfileLabel != null) {
+                            Text(
+                                text = inspectProfileLabel!!,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (inspectSenderLabel != null) {
+                            Text(
+                                text = inspectSenderLabel!!,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (inspectSenderIsWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        val decoded = lastDecoded
+                        if (decoded != null) {
+                            Text(
+                                text = stringResource(R.string.log_counter, decoded.replayCounter),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        val ir = inspectResult
+                        if (ir != null) {
+                            SelectionContainer {
+                                Text(
+                                    text = ir,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                        }
+                        if (decoded != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 if (decoded.senderPublicKeyBytes != null && lastSenderName == null) {
                                     TextButton(
                                         onClick = {
@@ -512,18 +517,49 @@ fun InspectPayloadScreen(onNavigateBack: () -> Unit) {
                                         Text(stringResource(R.string.inspect_save_as_contact))
                                     }
                                 }
+                                TextButton(
+                                    enabled = !isSavedToLog,
+                                    onClick = {
+                                        scope.launch {
+                                            try {
+                                                val profileUuid = lastProfileUuid ?: CryptoState.activeProfileUuid
+                                                val msg = StoredMessage(
+                                                    messageId = UUID.randomUUID().toString(),
+                                                    profileUuid = profileUuid,
+                                                    senderContactUuid = lastSenderContactUuid,
+                                                    senderDisplayName = lastSenderName,
+                                                    senderFingerprint = lastSenderFingerprint,
+                                                    replayCounter = decoded.replayCounter,
+                                                    messageText = decoded.messageText.decodeToString(),
+                                                    rawPayload = payloadInput,
+                                                    decryptedAt = CyphrConstants.ISO_8601.format(Instant.now()),
+                                                    keyEpoch = decoded.keyEpoch
+                                                )
+                                                withContext(Dispatchers.IO) {
+                                                    MessageLogStore.saveMessage(context, msg)
+                                                }
+                                                isSavedToLog = true
+                                                @Suppress("LocalContextGetResourceValueCall")
+                                                snackbarHostState.showSnackbar(context.getString(R.string.inspect_message_saved))
+                                            } catch (e: Exception) {
+                                                @Suppress("LocalContextGetResourceValueCall")
+                                                snackbarHostState.showSnackbar(context.getString(R.string.transform_save_error, e.message))
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            if (isSavedToLog) R.string.inspect_saved else R.string.inspect_save
+                                        )
+                                    )
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val ir = inspectResult
-                        if (ir != null) {
-                            Text(
-                                text = ir,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
                         }
                     }
                 }
+                }
+            }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

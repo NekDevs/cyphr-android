@@ -99,4 +99,21 @@ class CounterPersistenceTest {
         assertEquals(3, second.sendCounter)
         assertEquals(9, second.receiveCounter)
     }
+
+    @Test
+    fun loadCountersRecoversFromBackupFileAfterMidWriteCrash() {
+        ReplayProtectionStore.saveCounters(context, profileUuid, contactUuid, SendReceiveCounters(12, 8))
+        val countersFile = java.io.File(
+            context.filesDir,
+            "cyphr/profiles/$profileUuid/contacts/$contactUuid/counters.json"
+        )
+        val backupFile = java.io.File(countersFile.parentFile, "counters.json.bak")
+        assertTrue(countersFile.renameTo(backupFile))
+        assertFalse(countersFile.exists())
+
+        val loaded = ReplayProtectionStore.loadCounters(context, profileUuid, contactUuid)
+        assertEquals(12, loaded.sendCounter)
+        assertEquals(8, loaded.receiveCounter)
+        assertFalse(ReplayProtectionStore.acceptReceivedCounter(context, profileUuid, contactUuid, 8))
+    }
 }

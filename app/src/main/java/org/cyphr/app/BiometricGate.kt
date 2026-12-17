@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Button
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.theme.CyphrTokens
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,11 +63,12 @@ fun BiometricGate(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     @Suppress("LocalContextGetResourceValueCall")
-    LaunchedEffect(attempt) {
+    LaunchedEffect(attempt, isStarted) {
         val currentActivity = activity
         if (currentActivity == null || currentActivity.isFinishing || currentActivity.isDestroyed) return@LaunchedEffect
-        if (!lifecycleState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
+        if (!isStarted) return@LaunchedEffect
         if (isPromptShowing) return@LaunchedEffect
 
         if (attempt > 0) delay(300)
@@ -105,7 +109,11 @@ fun BiometricGate(
     }
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .systemBarsPadding()
+            .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -153,12 +161,13 @@ fun BiometricGate(
                 .widthIn(max = 400.dp),
             contentAlignment = Alignment.Center
         ) {
-            Button(onClick = {
-                attempt++
-                errorMessage = null
-            }) {
-                Text(stringResource(R.string.biometric_retry))
-            }
+            CyphrPrimaryPillButton(
+                text = stringResource(R.string.biometric_retry),
+                onClick = {
+                    attempt++
+                    errorMessage = null
+                }
+            )
         }
     }
 }
@@ -213,11 +222,12 @@ fun BiometricAuthTrigger(
         }
     }
 
-    LaunchedEffect(attempt) {
+    val isStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    LaunchedEffect(attempt, isStarted) {
         if (attempt <= 0) return@LaunchedEffect
         val currentActivity = activity
         if (currentActivity == null || currentActivity.isFinishing || currentActivity.isDestroyed) return@LaunchedEffect
-        if (!lifecycleState.isAtLeast(Lifecycle.State.STARTED)) return@LaunchedEffect
+        if (!isStarted) return@LaunchedEffect
         if (isPromptShowing) return@LaunchedEffect
 
         isPromptShowing = true

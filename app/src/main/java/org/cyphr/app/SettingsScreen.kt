@@ -1,28 +1,24 @@
 package org.cyphr.app
 
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +33,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -47,15 +42,23 @@ import android.view.accessibility.AccessibilityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.cyphr.app.accessibility.CyphrAccessibilityService
+import org.cyphr.app.keyboard.CyphrKeyboardService
+import org.cyphr.app.ui.CyphrCard
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.CyphrStatusPill
+import org.cyphr.app.ui.CyphrTopBar
 import org.cyphr.app.ui.MaxWidthBox
+import org.cyphr.app.ui.PillTone
 import org.cyphr.app.ui.theme.CyphrTheme
+import org.cyphr.app.ui.theme.CyphrTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onNavigateToReportBug: () -> Unit = {}
 ) {
+    val tokens = CyphrTokens
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -92,26 +95,24 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = tokens.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    TextButton(onClick = onNavigateBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.settings_back))
-                    }
-                }
+            CyphrTopBar(
+                title = stringResource(R.string.settings_title),
+                onNavigateBack = onNavigateBack
             )
         }
     ) { innerPadding ->
         MaxWidthBox(modifier = Modifier.padding(innerPadding)) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            CyphrCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -121,14 +122,15 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.settings_biometric_title),
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (biometricAvailable) stringResource(R.string.settings_biometric_desc_available)
                                    else stringResource(R.string.settings_biometric_desc_unavailable),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                     }
                     Spacer(modifier = Modifier.padding(start = 16.dp))
@@ -159,100 +161,92 @@ fun SettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             Text(
                 text = stringResource(R.string.settings_section_keyboard),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(bottom = 8.dp)
+                style = MaterialTheme.typography.titleSmall,
+                color = tokens.muted,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
             )
 
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            CyphrCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_keyboard_name),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.settings_keyboard_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
+                            text = stringResource(R.string.settings_keyboard_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_keyboard_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.muted
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CyphrStatusPill(
                             text = if (imeEnabled) stringResource(R.string.settings_enabled_status) else stringResource(R.string.settings_disabled_status),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (imeEnabled) Color(0xFF4CAF50) else Color(0xFFF44336),
-                            modifier = Modifier.weight(1f)
+                            tone = if (imeEnabled) PillTone.Verified else PillTone.Danger
                         )
-                        Button(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                        }) {
-                            Text(stringResource(R.string.settings_enable_button))
-                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        CyphrPrimaryPillButton(
+                            text = stringResource(R.string.settings_enable_button),
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                            }
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            CyphrCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_screen_name),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.settings_screen_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = if (a11yEnabled) stringResource(R.string.settings_enabled_status) else stringResource(R.string.settings_disabled_status),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (a11yEnabled) Color(0xFF4CAF50) else Color(0xFFF44336),
-                            modifier = Modifier.weight(1f)
+                            text = stringResource(R.string.settings_screen_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
                         )
-                        Button(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }) {
-                            Text(stringResource(R.string.settings_enable_button))
-                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_screen_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.muted
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CyphrStatusPill(
+                            text = if (a11yEnabled) stringResource(R.string.settings_enabled_status) else stringResource(R.string.settings_disabled_status),
+                            tone = if (a11yEnabled) PillTone.Verified else PillTone.Danger
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        CyphrPrimaryPillButton(
+                            text = stringResource(R.string.settings_enable_button),
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            OutlinedCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onNavigateToReportBug)
+            CyphrCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onNavigateToReportBug
             ) {
                 Row(
                     modifier = Modifier
@@ -263,13 +257,14 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.report_title),
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.report_contact_heading) + ": " + stringResource(R.string.report_contact_email),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                     }
                 }
@@ -280,16 +275,18 @@ fun SettingsScreen(
 }
 
 private fun isImeEnabled(context: android.content.Context): Boolean {
-    val imeId = "org.cyphr.app/.keyboard.CyphrKeyboardService"
+    val imeId = ComponentName(context, CyphrKeyboardService::class.java).flattenToShortString()
     val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
     return imm.enabledInputMethodList.any { it.id == imeId }
 }
 
 private fun isAccessibilityServiceEnabled(context: android.content.Context): Boolean {
-    val serviceId = "org.cyphr.app/org.cyphr.app.accessibility.CyphrAccessibilityService"
+    val component = ComponentName(context, CyphrAccessibilityService::class.java)
+    val shortId = component.flattenToShortString()
+    val fullId = component.flattenToString()
     return try {
         val am = context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return false
-        am.getEnabledAccessibilityServiceList(-1).any { it.id == serviceId }
+        am.getEnabledAccessibilityServiceList(-1).any { it.id == shortId || it.id == fullId }
     } catch (_: SecurityException) {
         false
     }

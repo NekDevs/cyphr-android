@@ -70,6 +70,28 @@ class PayloadNegativeTest {
     }
 
     @Test
+    fun parseOuterWrapperRejectsV2ZeroKeyLength() {
+        val wrapper = ByteArray(40)
+        wrapper[0] = 0x02
+        wrapper[1] = 0x00
+        wrapper[2] = 0x00
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadDecoder.parseOuterWrapper(wrapper)
+        }
+    }
+
+    @Test
+    fun parseOuterWrapperRejectsV2OversizedKeyLength() {
+        val wrapper = ByteArray(40)
+        wrapper[0] = 0x02
+        wrapper[1] = 0x00
+        wrapper[2] = 0x30 // 48 > remaining bytes
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadDecoder.parseOuterWrapper(wrapper)
+        }
+    }
+
+    @Test
     fun parseOuterWrapperRejectsV2ZeroKeyLen() {
         val wrapper = byteArrayOf(0x02, 0x00, 0x00)
         assertThrows(IllegalArgumentException::class.java) {

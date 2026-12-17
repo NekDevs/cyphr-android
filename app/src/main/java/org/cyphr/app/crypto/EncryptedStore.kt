@@ -10,11 +10,21 @@ class EncryptedStoreException(message: String, cause: Throwable?) : Exception(me
 
 object EncryptedStore {
 
-    private fun masterKey(context: Context): MasterKey =
-        MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    @Volatile
+    private var cachedMasterKey: MasterKey? = null
 
+    private fun masterKey(context: Context): MasterKey =
+        cachedMasterKey ?: synchronized(this) {
+            cachedMasterKey ?: MasterKey.Builder(context.applicationContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+                .also { cachedMasterKey = it }
+        }
+
+    fun hasFileOrBackup(file: File): Boolean =
+        file.exists() || File(file.parentFile, file.name + ".bak").exists()
+
+    @Synchronized
     @Throws(EncryptedStoreException::class)
     fun writeBytes(context: Context, file: File, data: ByteArray) {
         file.parentFile?.mkdirs()
@@ -38,6 +48,7 @@ object EncryptedStore {
         }
     }
 
+    @Synchronized
     fun readBytes(context: Context, file: File): ByteArray? {
         return try {
             if (!file.exists()) {

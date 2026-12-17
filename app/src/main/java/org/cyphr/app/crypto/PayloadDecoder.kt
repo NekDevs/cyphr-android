@@ -124,6 +124,9 @@ object PayloadDecoder {
             PAYLOAD_VERSION_V2 -> {
                 require(wrapper.size >= MIN_WRAPPER_SIZE_V2) { "Wrapper too short for v2: ${wrapper.size} bytes" }
                 val keyLen = ((wrapper[1].toInt() and 0xFF) shl 8) or (wrapper[2].toInt() and 0xFF)
+                require(keyLen > 0 && 3 + keyLen + 2 <= wrapper.size) {
+                    "Invalid sender key length in v2 wrapper: $keyLen"
+                }
                 val senderKey = wrapper.copyOfRange(3, 3 + keyLen)
                 val epochStart = 3 + keyLen
                 val epoch = ((wrapper[epochStart].toInt() and 0xFF) shl 8) or (wrapper[epochStart + 1].toInt() and 0xFF)

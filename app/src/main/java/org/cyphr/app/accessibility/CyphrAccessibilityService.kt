@@ -25,20 +25,18 @@ import java.util.LinkedHashMap
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.cyphr.app.ClipboardAutoClear
 import org.cyphr.app.R
-import org.cyphr.app.crypto.ContactKeyStore
 import org.cyphr.app.crypto.CryptoFeatureFlag
 import org.cyphr.app.crypto.MessageLogStore
 import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
-import org.cyphr.app.crypto.PayloadDecoder
-import org.cyphr.app.crypto.ProfileKeyManager
+import org.cyphr.app.crypto.PayloadDecryptOutcome
+import org.cyphr.app.crypto.PayloadDecryptor
 import org.cyphr.app.crypto.StoredMessage
 import org.cyphr.app.crypto.CyphrConstants
 
@@ -52,17 +50,26 @@ class CyphrAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var lastScanTimestamp = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val shownPayloads = Collections.newSetFromMap(
-        object : LinkedHashMap<String, Boolean>() {
+    private val shownPayloads: MutableSet<String> = Collections.newSetFromMap(
+        Collections.synchronizedMap(object : LinkedHashMap<String, Boolean>() {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean {
                 return size > 100
             }
-        }
+        })
+    )
+    private val failedPayloads: MutableSet<String> = Collections.newSetFromMap(
+        Collections.synchronizedMap(object : LinkedHashMap<String, Boolean>() {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean {
+                return size > 100
+            }
+        })
     )
     private var overlayView: View? = null
     private var lastPayload: String? = null
+    private var lastShownResult: DecryptResult? = null
+    private var timedOutResult: DecryptResult? = null
     private var pendingDismissRunnable: Runnable? = null
-    private var clipboardClearJob: Job? = null
+    private var scanJob: kotlinx.coroutines.Job? = null
 
     private val PAYLOAD_REGEX = Regex(
         "${PAYLOAD_BEGIN_DELIMITER}[A-Za-z0-9_-]+${PAYLOAD_END_DELIMITER}"
@@ -83,14 +90,7 @@ class CyphrAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        if (clipboardClearJob?.isActive == true) {
-            try {
-                (getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
-                    ?.clearPrimaryClip()
-            } catch (_: Exception) {
-            }
-        }
-        clipboardClearJob?.cancel()
+        ClipboardAutoClear.cancelAndClearIfActive(this)
         scope.cancel()
         dismissOverlay()
         super.onDestroy()
@@ -100,96 +100,83 @@ class CyphrAccessibilityService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastScanTimestamp < SCAN_COOLDOWN_MS) return
         lastScanTimestamp = now
+        if (scanJob?.isActive == true) return
 
         val root = rootInActiveWindow ?: return
+        val candidates = ArrayList<ScanResult>()
+        try {
+            collectPayloadsRecursive(root, candidates, HashSet())
+        } finally {
+            root.recycle()
+        }
 
-        val found = extractPayloadRecursive(root)
-        root.recycle()
-
-        if (found != null && found.payloadText != lastPayload) {
-            lastPayload = found.payloadText
-            tryDecrypt(found)
+        val pending = candidates.filter {
+            it.payloadText !in shownPayloads && it.payloadText !in failedPayloads
+        }
+        val cachedTimedOut = timedOutResult
+        if (cachedTimedOut != null && pending.any { it.payloadText == cachedTimedOut.payloadText }) {
+            timedOutResult = null
+            shownPayloads.add(cachedTimedOut.payloadText)
+            lastPayload = cachedTimedOut.payloadText
+            showBottomBar(cachedTimedOut)
+            return
+        }
+        if (pending.isNotEmpty()) {
+            tryDecryptCandidates(pending)
         }
     }
 
-    private fun extractPayloadRecursive(node: AccessibilityNodeInfo): ScanResult? {
-        if (node.isPassword) return null
+    private fun collectPayloadsRecursive(
+        node: AccessibilityNodeInfo,
+        results: MutableList<ScanResult>,
+        seen: MutableSet<String>
+    ) {
+        if (node.isPassword) return
 
         val text = node.text?.toString() ?: node.contentDescription?.toString() ?: ""
         if (text.isNotEmpty()) {
-            val match = PAYLOAD_REGEX.find(text)
-            if (match != null) {
-                val bounds = Rect()
-                node.getBoundsInScreen(bounds)
-                return ScanResult(payloadText = match.value, bounds = bounds)
+            for (match in PAYLOAD_REGEX.findAll(text)) {
+                val payload = match.value
+                if (seen.add(payload)) {
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    results.add(ScanResult(payloadText = payload, bounds = bounds))
+                }
             }
         }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val result = extractPayloadRecursive(child)
-            child.recycle()
-            if (result != null) return result
+            try {
+                collectPayloadsRecursive(child, results, seen)
+            } finally {
+                child.recycle()
+            }
         }
-
-        return null
     }
 
-    private fun tryDecrypt(scanResult: ScanResult) {
-        if (!shownPayloads.add(scanResult.payloadText)) return
-
-        scope.launch {
+    private fun tryDecryptCandidates(candidates: List<ScanResult>) {
+        scanJob = scope.launch {
             val ctx = this@CyphrAccessibilityService
             val result = withContext(Dispatchers.IO) {
-                val allUuids = ProfileKeyManager.listAllProfileUuids(ctx)
-                val activeUuid = ProfileKeyManager.loadActiveProfileUuid(ctx)
-                val orderedUuids = if (activeUuid != null) {
-                    listOf(activeUuid) + allUuids.filter { it != activeUuid }
-                } else {
-                    allUuids
-                }
-
-                for (uuid in orderedUuids) {
-                    val keysets = mutableListOf<ByteArray>()
-                    try {
-                        val currentKeys = ProfileKeyManager.loadProfileKeys(ctx, uuid)
-                        if (currentKeys != null) keysets.add(currentKeys)
-                        val prevKeys = ProfileKeyManager.loadPreviousProfileKeys(ctx, uuid)
-                        if (prevKeys != null) keysets.add(prevKeys)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to load keys for profile $uuid: ${e::class.simpleName}")
+                for (candidate in candidates) {
+                    if (candidate.payloadText in shownPayloads || candidate.payloadText in failedPayloads) {
                         continue
                     }
-
-                    keysetLoop@ for (keysetBytes in keysets) {
-                        val decoded = try {
-                            PayloadDecoder.decodePayload(
-                                encodedPayload = scanResult.payloadText,
-                                recipientKeysetBytes = keysetBytes
-                            )
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Decode failed for profile $uuid: ${e::class.simpleName}")
-                            continue@keysetLoop
-                        }
-                        if (decoded != null) {
-                            val meta = ProfileKeyManager.loadProfileMetadata(ctx, uuid)
-                            val profileName = meta?.optString("displayName", uuid) ?: uuid
-
-                            val checkResult = ContactKeyStore.resolveAndCheckReplay(
-                                ctx, uuid, decoded
-                            )
-                            if (checkResult.replayRejected) continue@keysetLoop
-
+                    when (val outcome = PayloadDecryptor.decryptAcrossProfiles(ctx, candidate.payloadText)) {
+                        is PayloadDecryptOutcome.Success -> {
+                            shownPayloads.add(candidate.payloadText)
+                            val decoded = outcome.decoded
                             val timestamp = CyphrConstants.ISO_8601.format(Instant.now())
                             val storedMsg = StoredMessage(
                                 messageId = UUID.randomUUID().toString(),
-                                profileUuid = uuid,
-                                senderContactUuid = null,
-                                senderDisplayName = checkResult.senderName,
-                                senderFingerprint = checkResult.senderFingerprint,
+                                profileUuid = outcome.profileUuid,
+                                senderContactUuid = outcome.senderCheck.senderContactUuid,
+                                senderDisplayName = outcome.senderCheck.senderName,
+                                senderFingerprint = outcome.senderCheck.senderFingerprint,
                                 replayCounter = decoded.replayCounter,
                                 messageText = decoded.messageText.decodeToString(),
-                                rawPayload = scanResult.payloadText,
+                                rawPayload = candidate.payloadText,
                                 decryptedAt = timestamp,
                                 keyEpoch = decoded.keyEpoch
                             )
@@ -201,11 +188,16 @@ class CyphrAccessibilityService : AccessibilityService() {
 
                             return@withContext DecryptResult(
                                 messageText = decoded.messageText.decodeToString(),
-                                senderName = checkResult.senderName,
-                                profileName = profileName,
-                                payloadText = scanResult.payloadText,
-                                bounds = scanResult.bounds
+                                senderName = outcome.senderCheck.senderName,
+                                profileName = outcome.profileDisplayName ?: outcome.profileUuid,
+                                payloadText = candidate.payloadText,
+                                bounds = candidate.bounds
                             )
+                        }
+                        PayloadDecryptOutcome.ReplayRejected,
+                        PayloadDecryptOutcome.NoProfileKeys,
+                        PayloadDecryptOutcome.Failed -> {
+                            failedPayloads.add(candidate.payloadText)
                         }
                     }
                 }
@@ -213,6 +205,7 @@ class CyphrAccessibilityService : AccessibilityService() {
             }
 
             if (result != null) {
+                lastPayload = result.payloadText
                 Log.d(TAG, "Decrypt succeeded, showing bottom bar")
                 showBottomBar(result)
             } else {
@@ -279,19 +272,11 @@ class CyphrAccessibilityService : AccessibilityService() {
             setTextColor(buttonColor)
             textSize = 12f
             setOnClickListener {
-                val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return@setOnClickListener
-                val clip = android.content.ClipData.newPlainText("Cyphr decrypted", result.messageText)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    clip.description.extras = android.os.PersistableBundle().apply {
-                        putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
-                    }
-                }
-                cm.setPrimaryClip(clip)
-                clipboardClearJob?.cancel()
-                clipboardClearJob = scope.launch {
-                    delay(30_000L)
-                    cm.clearPrimaryClip()
-                }
+                ClipboardAutoClear.copySensitiveAndScheduleClear(
+                    context = this@CyphrAccessibilityService,
+                    label = "Cyphr decrypted",
+                    text = result.messageText
+                )
             }
         })
         headerRow.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
@@ -311,14 +296,22 @@ class CyphrAccessibilityService : AccessibilityService() {
         }
         bar.addView(dividerLine)
 
-        bar.addView(TextView(this).apply {
+        val maxMsgHeight = dpf(180f).toInt()
+        val msgScroll = object : ScrollView(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(
+                    widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(maxMsgHeight, MeasureSpec.AT_MOST)
+                )
+            }
+        }
+        msgScroll.addView(TextView(this).apply {
             text = result.messageText
             setTextColor(textColor)
             textSize = 15f
             setLineSpacing(dpf(3f), 1f)
-            maxLines = 5
-            ellipsize = android.text.TextUtils.TruncateAt.END
         })
+        bar.addView(msgScroll)
 
         val displayPayload = if (result.payloadText.length > 55) {
             result.payloadText.take(52) + "\u2026"
@@ -363,8 +356,10 @@ class CyphrAccessibilityService : AccessibilityService() {
             pendingDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             wm.addView(outer, params)
             overlayView = outer
+            lastShownResult = result
+            timedOutResult = null
 
-            val dismissRunnable = Runnable { dismissOverlay() }
+            val dismissRunnable = Runnable { dismissOverlay(timedOut = true) }
             pendingDismissRunnable = dismissRunnable
             mainHandler.postDelayed(dismissRunnable, 30_000L)
         } catch (e: Exception) {
@@ -372,7 +367,7 @@ class CyphrAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun dismissOverlay(userInitiated: Boolean = false) {
+    private fun dismissOverlay(userInitiated: Boolean = false, timedOut: Boolean = false) {
         pendingDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingDismissRunnable = null
         overlayView?.let { view ->
@@ -386,10 +381,14 @@ class CyphrAccessibilityService : AccessibilityService() {
         overlayView = null
         if (userInitiated) {
             lastPayload = null
+            lastShownResult = null
+            timedOutResult = null
             shownPayloads.clear()
-        } else if (lastPayload != null) {
+        } else if (timedOut && lastPayload != null) {
             shownPayloads.remove(lastPayload)
+            timedOutResult = lastShownResult
             lastPayload = null
+            lastShownResult = null
         }
     }
 

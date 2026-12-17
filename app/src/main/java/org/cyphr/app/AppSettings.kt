@@ -22,6 +22,10 @@ object AppSettings {
         loadSettings(context)
     }
 
+    @Synchronized
+    fun isLoaded(context: Context): Boolean =
+        cachedSettings != null && cachedDir == settingsFile(context).parentFile
+
     private fun settingsFile(context: Context): File =
         File(context.filesDir, FILE_NAME)
 

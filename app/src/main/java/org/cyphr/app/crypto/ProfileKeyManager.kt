@@ -54,6 +54,18 @@ object ProfileKeyManager {
         return EncryptedStore.readBytes(context, File(profileDir(context, profileUuid), "keyset.bin"))
     }
 
+    fun profileKeyExists(context: Context, profileUuid: String): Boolean =
+        EncryptedStore.hasFileOrBackup(File(profileDir(context, profileUuid), "keyset.bin"))
+
+    @Throws(EncryptedStoreException::class)
+    fun loadProfileKeysChecked(context: Context, profileUuid: String): ByteArray? {
+        if (!CryptoFeatureFlag.isEnabled) return null
+        val file = File(profileDir(context, profileUuid), "keyset.bin")
+        if (!EncryptedStore.hasFileOrBackup(file)) return null
+        return EncryptedStore.readBytes(context, file)
+            ?: throw EncryptedStoreException("Failed to decrypt keyset for profile $profileUuid", null)
+    }
+
     fun getPublicKey(keysetBytes: ByteArray): ByteArray? {
         if (!CryptoFeatureFlag.isEnabled) return null
         return try {
@@ -124,9 +136,7 @@ object ProfileKeyManager {
         if (!CryptoFeatureFlag.isEnabled) return null
         return try {
             val currentKeyset = loadProfileKeys(context, profileUuid)
-            if (currentKeyset != null) {
-                savePreviousProfileKeys(context, profileUuid, currentKeyset)
-            }
+            val prevKeyset = loadPreviousProfileKeys(context, profileUuid)
             val newKeyset = generateProfileKeys(context) ?: return null
             saveProfileKeys(context, profileUuid, newKeyset)
             try {
@@ -136,12 +146,22 @@ object ProfileKeyManager {
                 meta.put("keyEpoch", currentEpoch + 1)
                 meta.put("rotatedAt", ISO_8601_DATE_FORMAT.format(Instant.now()))
                 writeMetadataFile(context, profileUuid, meta)
+                if (currentKeyset != null) {
+                    savePreviousProfileKeys(context, profileUuid, currentKeyset)
+                }
             } catch (rollback: Exception) {
                 if (currentKeyset != null) {
                     try {
                         saveProfileKeys(context, profileUuid, currentKeyset)
                     } catch (_: Exception) {
                         Log.w("CyphrKeys", "rotateProfileKeys rollback failed")
+                    }
+                }
+                if (prevKeyset != null) {
+                    try {
+                        savePreviousProfileKeys(context, profileUuid, prevKeyset)
+                    } catch (_: Exception) {
+                        Log.w("CyphrKeys", "rotateProfileKeys prev rollback failed")
                     }
                 }
                 throw rollback

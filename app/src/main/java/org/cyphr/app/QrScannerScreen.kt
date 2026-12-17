@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
@@ -102,9 +103,8 @@ fun QrScannerScreen(onNavigateBack: () -> Unit) {
 
     LaunchedEffect(scannedText) {
         scannedText?.let {
-            PendingPayload.payload = it
-            PendingPayload.skipInspect = true
-            PendingPayload.trigger++
+            PendingPayload.contactBlob = it
+            PendingPayload.contactTrigger++
             onNavigateBack()
         }
     }
@@ -124,6 +124,9 @@ fun QrScannerScreen(onNavigateBack: () -> Unit) {
                 hasCameraPermission = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
+                if (hasCameraPermission) {
+                    permissionPermanentlyDenied = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -169,14 +172,17 @@ fun QrScannerScreen(onNavigateBack: () -> Unit) {
                 )
             } else {
                 Column(
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = stringResource(R.string.qr_permission_required),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     if (permissionPermanentlyDenied) {
@@ -221,10 +227,12 @@ private fun CameraPreview(
     val analyzer = remember { QrCodeAnalyzer(onQrScanned) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var isDisposed by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         analyzer.isActive = true
         onDispose {
+            isDisposed = true
             analyzer.isActive = false
             cameraProvider?.unbindAll()
             executor.shutdown()
@@ -243,6 +251,9 @@ private fun CameraPreview(
 
             @Suppress("LocalContextGetResourceValueCall")
             cameraProviderFuture.addListener({
+                if (isDisposed || executor.isShutdown || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    return@addListener
+                }
                 try {
                     val provider = cameraProviderFuture.get()
                     cameraProvider = provider

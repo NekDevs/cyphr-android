@@ -17,7 +17,7 @@ object PayloadEncoder {
     private const val PAYLOAD_VERSION_V2: Byte = 0x02
     private const val REPLAY_COUNTER_SIZE_BYTES = 4
     const val PAYLOAD_SIZE_WARN_BYTES = 400
-    private const val MAX_MESSAGE_SIZE_BYTES = 6000
+    const val MAX_MESSAGE_SIZE_BYTES = 6000
 
     private val hpkeParams: HpkeParameters by lazy {
         HpkeParameters.builder()

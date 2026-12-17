@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.0] - 2026-12-17
+
+### Changed
+
+- Complete soft monochrome + high-contrast ink UI redesign across all screens and shared components (`CyphrCard`, `CyphrNestedCard`, `CyphrStatusPill`, `CyphrSegmentedControl`, `CyphrFloatingNavDock`)
+- Redesigned Home screen with personal profile header, dark ink Hero Card (`Active Identity`, `Add Contact`, `Scan QR code`, `Transform`, `Inspect`), live section count badges, and floating bottom dock
+- Redesigned Onboarding with 3-step Cyphr Flow visual preview and bottom sheet card
+- Added `All | Received | Sent` filter segmented control and localized timestamps to Message Log
+- Updated Contacts screen with 1-tap `Paste Key` alongside `Scan QR code`
+- Updated Cyphr Keyboard IME with monochrome hairline borders, pill toolbar with contact verification dot, styled decrypt popup with clear button, and auto-scrolling preview bar
+- Added GPU-composited screen transitions and lightweight press feedback
+
+### Fixed
+
+- Cached `MasterKey` in `EncryptedStore` and `DateTimeFormatter` in `FormatUtils` to eliminate repeated Keystore IPC and formatter allocations
+- Removed synchronous main-thread `listProfiles()` calls in `HomeScreen` and `MyIdentityScreen`
+- Isolated `NavHost` from route-state recompositions, enabled tab state saving/restoring, and deduplicated initial `ON_RESUME` encrypted I/O loads
+
 ## [1.0.1] - 2026-09-17
 
 ### Fixed

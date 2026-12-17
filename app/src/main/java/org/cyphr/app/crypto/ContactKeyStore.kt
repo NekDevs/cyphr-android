@@ -15,7 +15,8 @@ data class SenderCheckResult(
     val senderFingerprint: String?,
     val replayRejected: Boolean,
     val keyChanged: Boolean = false,
-    val status: String? = null
+    val status: String? = null,
+    val senderContactUuid: String? = null
 )
 
 sealed class SenderResolution {
@@ -115,7 +116,8 @@ object ContactKeyStore {
                         },
                         replayRejected = false,
                         keyChanged = res.keyChanged,
-                        status = res.status
+                        status = res.status,
+                        senderContactUuid = res.contactUuid
                     )
                 }
             }
@@ -132,6 +134,7 @@ object ContactKeyStore {
         }
     }
 
+    @Throws(EncryptedStoreException::class)
     fun updateContactFromBlob(
         context: Context,
         profileUuid: String,
@@ -142,13 +145,25 @@ object ContactKeyStore {
     ): Boolean {
         if (!CryptoFeatureFlag.isEnabled) return false
         val meta = loadContactMetadata(context, profileUuid, contactUuid) ?: return false
+        val prevKey = loadContactPublicKey(context, profileUuid, contactUuid)
         saveContactPublicKey(context, profileUuid, contactUuid, publicKeyBytes, keyEpoch)
-        val fp = ExchangeBlob.fingerprint(publicKeyBytes)
-        meta.put("publicKeyAlgorithm", algorithmTag)
-        meta.put("keyEpoch", keyEpoch)
-        meta.put("publicKeyFingerprint", fp)
-        meta.put("verificationStatus", "unverified")
-        saveContactMetadata(context, profileUuid, contactUuid, meta)
+        try {
+            val fp = ExchangeBlob.fingerprint(publicKeyBytes)
+            meta.put("publicKeyAlgorithm", algorithmTag)
+            meta.put("keyEpoch", keyEpoch)
+            meta.put("publicKeyFingerprint", fp)
+            meta.put("verificationStatus", "unverified")
+            saveContactMetadata(context, profileUuid, contactUuid, meta)
+        } catch (e: EncryptedStoreException) {
+            if (prevKey != null) {
+                try {
+                    saveContactPublicKey(context, profileUuid, contactUuid, prevKey, meta.optInt("keyEpoch", 1))
+                } catch (_: Exception) {
+                    Log.w("CyphrContact", "updateContactFromBlob rollback failed")
+                }
+            }
+            throw e
+        }
         return true
     }
 
@@ -177,6 +192,7 @@ object ContactKeyStore {
         saveContactMetadata(context, profileUuid, contactUuid, json)
     }
 
+    @Throws(EncryptedStoreException::class)
     fun updateContactVerificationStatus(
         context: Context,
         profileUuid: String,
@@ -189,6 +205,22 @@ object ContactKeyStore {
             meta.put("verifiedAt", ISO_8601.format(Instant.now()))
         }
         saveContactMetadata(context, profileUuid, contactUuid, meta)
+    }
+
+    @Throws(EncryptedStoreException::class)
+    fun renameContact(
+        context: Context,
+        profileUuid: String,
+        contactUuid: String,
+        newName: String
+    ): Boolean {
+        if (!CryptoFeatureFlag.isEnabled) return false
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return false
+        val meta = loadContactMetadata(context, profileUuid, contactUuid) ?: return false
+        meta.put("displayName", trimmed)
+        saveContactMetadata(context, profileUuid, contactUuid, meta)
+        return true
     }
 
     @Throws(EncryptedStoreException::class)
@@ -212,6 +244,7 @@ object ContactKeyStore {
         return EncryptedStore.readBytes(context, File(contactDir(context, profileUuid, contactUuid), "public-key.bin"))
     }
 
+    @Throws(EncryptedStoreException::class)
     fun saveContactMetadata(
         context: Context,
         profileUuid: String,
@@ -219,11 +252,11 @@ object ContactKeyStore {
         metadata: JSONObject
     ) {
         if (!CryptoFeatureFlag.isEnabled) return
-        try {
-            EncryptedStore.writeText(context, File(contactDir(context, profileUuid, contactUuid), "contact-info.json"), metadata.toString())
-        } catch (e: EncryptedStoreException) {
-            Log.w("CyphrContact", "saveContactMetadata failed: ${e.message}")
-        }
+        EncryptedStore.writeText(
+            context,
+            File(contactDir(context, profileUuid, contactUuid), "contact-info.json"),
+            metadata.toString()
+        )
     }
 
     fun loadContactMetadata(

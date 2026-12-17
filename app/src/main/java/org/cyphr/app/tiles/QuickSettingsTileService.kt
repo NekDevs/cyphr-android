@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cyphr.app.AppSettings
 import org.cyphr.app.R
+import org.cyphr.app.crypto.ContactKeyStore
+import org.cyphr.app.crypto.ProfileKeyManager
 
 class QuickSettingsTileService : TileService() {
 
@@ -58,7 +60,17 @@ class QuickSettingsTileService : TileService() {
     private fun updateTile() {
         scope.launch {
             val displayName = withContext(Dispatchers.IO) {
-                AppSettings.getSelectedContactName(this@QuickSettingsTileService)
+                val selectedUuid = AppSettings.getSelectedContactUuid(this@QuickSettingsTileService)
+                    ?: return@withContext null
+                val profileUuid = ProfileKeyManager.loadActiveProfileUuid(this@QuickSettingsTileService)
+                    ?: return@withContext null
+                val contact = ContactKeyStore.getContact(this@QuickSettingsTileService, profileUuid, selectedUuid)
+                if (contact == null) {
+                    AppSettings.setSelectedContactUuid(this@QuickSettingsTileService, null, null)
+                    null
+                } else {
+                    contact.displayName
+                }
             }
             val tile = qsTile ?: return@launch
             if (displayName != null) {

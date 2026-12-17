@@ -154,6 +154,7 @@
     <string name="transform_back">Back</string>
     <string name="transform_input_label">Text to transform</string>
     <string name="transform_size_warning" tools:ignore="PluralsCandidate">Plaintext is %d bytes — large payloads may cause issues</string>
+    <string name="transform_size_error" tools:ignore="PluralsCandidate">Plaintext exceeds %1$d-byte limit (%2$d bytes)</string>
     <string name="transform_profile_label">Profile: %s</string>
     <string name="transform_profile_default">Default</string>
     <string name="transform_profile_custom">Custom</string>
@@ -211,6 +212,7 @@
     <string name="inspect_copied">Copied — clipboard will auto-clear in 30s</string>
     <string name="inspect_copy_button">Copy</string>
     <string name="inspect_save">Save</string>
+    <string name="inspect_saved">Saved</string>
     <string name="inspect_message_saved">Message saved to log</string>
     <string name="inspect_save_as_contact">Save as contact</string>
     <string name="inspect_hint">Paste a Cyphr payload above and tap Inspect.</string>
@@ -278,6 +280,7 @@
     <string name="keyboard_decrypt_label">Decrypt</string>
     <string name="keyboard_decrypt_hint">Paste encrypted payload…</string>
     <string name="keyboard_decrypt_failed">Decryption failed</string>
+    <string name="keyboard_decrypt_replay">Replay detected: message already received</string>
     <string name="keyboard_decrypted_prefix">Decrypted: %1$s</string>
 
 
@@ -351,4 +354,45 @@
     <string name="report_info_no">no</string>
     <string name="report_info_no_crash">No crash logs recorded</string>
     <string name="report_subject">Cyphr Bug Report</string>
+
+    <string name="nav_back">Back</string>
+    <string name="home_active_profile">Active: %1$s</string>
+    <string name="home_active_profile_fp">Active: %1$s (%2$s)</string>
+    <string name="onboarding_next">Next</string>
+    <string name="transform_choose_recipient">Choose recipient</string>
+    <string name="transform_change_recipient">Change</string>
+    <string name="transform_encryption_failed">Encryption failed</string>
+    <string name="transform_clear">Clear</string>
+    <string name="inspect_clear">Clear</string>
+    <string name="contacts_saved_short">Contact saved</string>
+    <string name="contacts_copy_my_key">Copy my key</string>
+    <string name="contacts_my_key_copied">Public key copied — clipboard will auto-clear in 30s</string>
+    <string name="contact_detail_rename_action">Rename</string>
+    <string name="contact_detail_rename_title">Rename contact</string>
+    <string name="contact_detail_rename_label">Display name</string>
+    <string name="contact_detail_save">Save</string>
+    <string name="contact_detail_renamed">Contact renamed</string>
+    <string name="contact_detail_rename_error">Could not rename contact: %s</string>
+    <string name="log_delete_confirm_title">Delete message?</string>
+    <string name="log_delete_confirm_body">This will permanently remove this message from your local log.</string>
+    <string name="log_copy_button">Copy</string>
+    <string name="log_copied">Message copied — clipboard will auto-clear in 30s</string>
+    <string name="keyboard_select_contact_hint">Select a contact</string>
+    <string name="keyboard_paste_decrypt">Paste &amp; Decrypt</string>
+
+    <string name="home_nav_home">Home</string>
+    <string name="home_active_identity">Active Identity</string>
+    <string name="log_filter_all">All</string>
+    <string name="log_filter_received">Received</string>
+    <string name="log_filter_sent">Sent</string>
+    <string name="contact_detail_details_heading">Key Details</string>
+    <string name="label_key_epoch">Key Epoch</string>
+    <string name="label_contact_id">Contact ID</string>
+    <string name="label_algorithm">Algorithm</string>
+    <string name="onboarding_preview_title">Cyphr Flow</string>
+    <string name="onboarding_preview_write">Write plaintext locally</string>
+    <string name="onboarding_preview_encrypt">HPKE encrypted: CY:v2…</string>
+    <string name="onboarding_preview_decrypt">Decrypted on contact\'s device</string>
+    <string name="home_add_contact">Add Contact</string>
+    <string name="contacts_paste_button">Paste Key</string>
 </resources>

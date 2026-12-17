@@ -26,9 +26,13 @@ class CryptoViewModel : ViewModel() {
     @Volatile
     var activeProfileUuid: String = CryptoState.DEFAULT_PROFILE_UUID
     @Volatile
+    var activeProfileName: String = "Personal"
+    @Volatile
     var profileKeysetBytes: ByteArray? = null
     @Volatile
     var profilePublicKeyBytes: ByteArray? = null
+    @Volatile
+    var profileKeyEpoch: Int = 1
 
     var initializationState: InitializationState by mutableStateOf(InitializationState.Loading)
         private set
@@ -69,18 +73,28 @@ class CryptoViewModel : ViewModel() {
         if (uuid == activeProfileUuid) return true
         val keys = ProfileKeyManager.loadProfileKeys(context, uuid) ?: return false
         val prevUuid = activeProfileUuid
+        val prevName = activeProfileName
         val prevKeyset = profileKeysetBytes
         val prevPubKey = profilePublicKeyBytes
+        val prevEpoch = profileKeyEpoch
         return try {
+            val meta = ProfileKeyManager.loadProfileMetadata(context, uuid)
             activeProfileUuid = uuid
+            activeProfileName = meta?.optString("displayName", uuid) ?: uuid
             profileKeysetBytes = keys
             profilePublicKeyBytes = ProfileKeyManager.getPublicKey(keys)
+            profileKeyEpoch = meta?.optInt("keyEpoch", 1) ?: 1
             persistActiveProfileUuid(context, uuid)
+            if (AppSettings.getSelectedContactUuid(context) != null) {
+                AppSettings.setSelectedContactUuid(context, null, null)
+            }
             true
         } catch (e: EncryptedStoreException) {
             activeProfileUuid = prevUuid
+            activeProfileName = prevName
             profileKeysetBytes = prevKeyset
             profilePublicKeyBytes = prevPubKey
+            profileKeyEpoch = prevEpoch
             false
         }
     }
@@ -93,9 +107,14 @@ class CryptoViewModel : ViewModel() {
             ProfileKeyManager.saveProfileMetadata(context, uuid, displayName)
             val meta = ProfileKeyManager.loadProfileMetadata(context, uuid) ?: return null
             activeProfileUuid = uuid
+            activeProfileName = meta.optString("displayName", uuid)
             profileKeysetBytes = keys
             profilePublicKeyBytes = ProfileKeyManager.getPublicKey(keys)
+            profileKeyEpoch = meta.optInt("keyEpoch", 1)
             persistActiveProfileUuid(context, uuid)
+            if (AppSettings.getSelectedContactUuid(context) != null) {
+                AppSettings.setSelectedContactUuid(context, null, null)
+            }
             ProfileInfo(
                 uuid = uuid,
                 displayName = meta.optString("displayName", uuid),
@@ -110,18 +129,24 @@ class CryptoViewModel : ViewModel() {
     }
 
     private fun loadProfileIntoMemory(context: Context, uuid: String) {
-        val existing = ProfileKeyManager.loadProfileKeys(context, uuid)
+        val existing = ProfileKeyManager.loadProfileKeysChecked(context, uuid)
         if (existing != null) {
+            val meta = ProfileKeyManager.loadProfileMetadata(context, uuid)
             activeProfileUuid = uuid
+            activeProfileName = meta?.optString("displayName", if (uuid == "default") "Personal" else uuid)
+                ?: if (uuid == "default") "Personal" else uuid
             profileKeysetBytes = existing
             profilePublicKeyBytes = ProfileKeyManager.getPublicKey(existing)
+            profileKeyEpoch = meta?.optInt("keyEpoch", 1) ?: 1
         } else {
             val generated = ProfileKeyManager.generateProfileKeys(context) ?: return
             ProfileKeyManager.saveProfileKeys(context, uuid, generated)
             ProfileKeyManager.saveProfileMetadata(context, uuid)
             activeProfileUuid = uuid
+            activeProfileName = if (uuid == "default") "Personal" else "Profile ${uuid.take(8)}"
             profileKeysetBytes = generated
             profilePublicKeyBytes = ProfileKeyManager.getPublicKey(generated)
+            profileKeyEpoch = 1
         }
         try {
             persistActiveProfileUuid(context, activeProfileUuid)
@@ -150,7 +175,7 @@ class CryptoViewModel : ViewModel() {
     }
 
     private fun profileExists(context: Context, uuid: String): Boolean =
-        ProfileKeyManager.loadProfileKeys(context, uuid) != null
+        ProfileKeyManager.profileKeyExists(context, uuid)
 
     fun getMyFingerprint(): String? =
         profilePublicKeyBytes?.let { ExchangeBlob.fingerprint(it) }
@@ -164,6 +189,8 @@ class CryptoViewModel : ViewModel() {
             val newKeyset = ProfileKeyManager.rotateProfileKeys(context, activeProfileUuid) ?: return false
             profileKeysetBytes = newKeyset
             profilePublicKeyBytes = ProfileKeyManager.getPublicKey(newKeyset)
+            profileKeyEpoch = ProfileKeyManager.loadProfileMetadata(context, activeProfileUuid)?.optInt("keyEpoch", profileKeyEpoch + 1)
+                ?: (profileKeyEpoch + 1)
             true
         } catch (e: EncryptedStoreException) {
             false
@@ -174,6 +201,9 @@ class CryptoViewModel : ViewModel() {
         if (!CryptoFeatureFlag.isEnabled) return false
         return try {
             ProfileKeyManager.updateProfileMetadata(context, uuid, newName)
+            if (uuid == activeProfileUuid) {
+                activeProfileName = newName
+            }
             true
         } catch (e: EncryptedStoreException) {
             false
@@ -192,6 +222,7 @@ class CryptoViewModel : ViewModel() {
                 activeProfileUuid = CryptoState.DEFAULT_PROFILE_UUID
                 profileKeysetBytes = null
                 profilePublicKeyBytes = null
+                profileKeyEpoch = 1
                 try {
                     persistActiveProfileUuid(context, CryptoState.DEFAULT_PROFILE_UUID)
                 } catch (e: EncryptedStoreException) {
@@ -204,9 +235,6 @@ class CryptoViewModel : ViewModel() {
 
     fun getMyExchangeBlob(): String? {
         val pubKey = profilePublicKeyBytes ?: return null
-        val ctx = appContext ?: return null
-        val meta = ProfileKeyManager.loadProfileMetadata(ctx, activeProfileUuid)
-        val epoch = meta?.optInt("keyEpoch", 1) ?: 1
-        return ExchangeBlob.build(pubKey, epoch)
+        return ExchangeBlob.build(pubKey, profileKeyEpoch)
     }
 }

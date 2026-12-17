@@ -8,4 +8,5 @@ import androidx.lifecycle.ViewModel
 class UnlockViewModel : ViewModel() {
     var isUnlocked by mutableStateOf(false)
     var biometricEnabled by mutableStateOf(false)
+    var lastClipboardPayload: String? = null
 }

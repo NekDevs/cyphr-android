@@ -1,30 +1,27 @@
 package org.cyphr.app
 
-import androidx.compose.foundation.clickable
+import android.content.ComponentName
+import android.service.quicksettings.TileService
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,12 +41,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cyphr.app.crypto.ProfileKeyManager.ProfileInfo
+import org.cyphr.app.tiles.QuickSettingsTileService
+import org.cyphr.app.ui.CyphrCard
+import org.cyphr.app.ui.CyphrOutlinedPillButton
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.CyphrStatusPill
+import org.cyphr.app.ui.CyphrTopBar
 import org.cyphr.app.ui.MaxWidthBox
+import org.cyphr.app.ui.PillTone
+import org.cyphr.app.ui.cyphrTextFieldColors
+import org.cyphr.app.ui.formatLocalTimestamp
 import org.cyphr.app.ui.theme.CyphrTheme
+import org.cyphr.app.ui.theme.CyphrTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(onNavigateBack: () -> Unit) {
+    val tokens = CyphrTokens
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -121,16 +128,21 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val target = renameTarget ?: return@TextButton
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            CryptoState.renameProfile(context, target.uuid, renameText)
+                TextButton(
+                    onClick = {
+                        val target = renameTarget ?: return@TextButton
+                        val trimmed = renameText.trim()
+                        if (trimmed.isEmpty()) return@TextButton
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                CryptoState.renameProfile(context, target.uuid, trimmed)
+                            }
+                            renameTarget = null
+                            refresh++
                         }
-                        renameTarget = null
-                        refresh++
-                    }
-                }) {
+                    },
+                    enabled = renameText.isNotBlank()
+                ) {
                     Text(stringResource(R.string.profile_save))
                 }
             },
@@ -162,7 +174,16 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                         val deleted = withContext(Dispatchers.IO) {
                             CryptoState.deleteProfile(context, target.uuid)
                         }
-                        if (deleted) refresh++
+                        if (deleted) {
+                            try {
+                                TileService.requestListeningState(
+                                    context,
+                                    ComponentName(context, QuickSettingsTileService::class.java)
+                                )
+                            } catch (_: Exception) {
+                            }
+                            refresh++
+                        }
                     }
                 }) {
                     Text(stringResource(R.string.profile_delete_confirm), color = MaterialTheme.colorScheme.error)
@@ -177,61 +198,60 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = tokens.canvas,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.profile_title)) },
-                navigationIcon = {
-                    TextButton(onClick = onNavigateBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.profile_back))
-                    }
-                }
+            CyphrTopBar(
+                title = stringResource(R.string.profile_title),
+                onNavigateBack = onNavigateBack
             )
         }
     ) { innerPadding ->
         MaxWidthBox(modifier = Modifier.padding(innerPadding)) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .imePadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp)
             ) {
             Text(
                 text = stringResource(R.string.profile_active_heading),
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                color = tokens.ink
             )
             Spacer(modifier = Modifier.height(8.dp))
 
             if (activeProfile != null) {
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                CyphrCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(18.dp)) {
                         Text(
                             text = activeProfile.displayName,
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            color = tokens.ink
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.profile_id, activeProfile.uuid.take(8)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                         Text(
-                            text = stringResource(R.string.profile_created, activeProfile.createdAt),
+                            text = stringResource(R.string.profile_created, formatLocalTimestamp(activeProfile.createdAt)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
                         Text(
                             text = stringResource(R.string.profile_key_epoch, activeProfile.keyEpoch),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tokens.muted
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CyphrOutlinedPillButton(
+                            text = stringResource(R.string.profile_rotate_action),
                             onClick = { showRotateConfirm = true },
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(stringResource(R.string.profile_rotate_action))
-                        }
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -247,7 +267,7 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                                 onClick = { deleteTarget = activeProfile },
                                 enabled = profiles.size > 1
                             ) {
-                                Text(stringResource(R.string.profile_delete_action), color = MaterialTheme.colorScheme.error)
+                                Text(stringResource(R.string.profile_delete_action), color = tokens.dangerFg)
                             }
                         }
                     }
@@ -255,56 +275,65 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
             }
 
             if (profiles.size > 1) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
                 Text(
                     text = stringResource(R.string.profile_other_heading),
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.ink
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
                 profiles.filter { it.uuid != activeUuid }.forEach { profile ->
-                    OutlinedCard(
+                    CyphrCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 4.dp)
-                            .clickable {
-                                scope.launch {
-                                    val switched = withContext(Dispatchers.IO) {
-                                        CryptoState.switchProfile(context, profile.uuid)
-                                    }
-                                    if (switched) refresh++
+                            .padding(bottom = 10.dp),
+                        onClick = {
+                            scope.launch {
+                                val switched = withContext(Dispatchers.IO) {
+                                    CryptoState.switchProfile(context, profile.uuid)
                                 }
-                            },
-                        colors = CardDefaults.outlinedCardColors()
+                                if (switched) {
+                                    try {
+                                        TileService.requestListeningState(
+                                            context,
+                                            ComponentName(context, QuickSettingsTileService::class.java)
+                                        )
+                                    } catch (_: Exception) {
+                                    }
+                                    refresh++
+                                }
+                            }
+                        }
                     ) {
                         Column {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp),
+                                    .padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = profile.displayName,
-                                        style = MaterialTheme.typography.bodyMedium
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = tokens.ink
                                     )
                                     Text(
-                                        text = profile.createdAt,
+                                        text = formatLocalTimestamp(profile.createdAt),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = tokens.muted
                                     )
                                 }
-                                Text(
+                                CyphrStatusPill(
                                     text = stringResource(R.string.profile_switch_action),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    tone = PillTone.Neutral
                                 )
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
                                 horizontalArrangement = Arrangement.End
                             ) {
                                 TextButton(onClick = {
@@ -317,9 +346,10 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                                     onClick = { deleteTarget = profile },
                                     enabled = profiles.size > 1
                                 ) {
-                                    Text(stringResource(R.string.profile_delete_action),
+                                    Text(
+                                        stringResource(R.string.profile_delete_action),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
+                                        color = tokens.dangerFg
                                     )
                                 }
                             }
@@ -328,19 +358,22 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
             OutlinedTextField(
                 value = newProfileName,
                 onValueChange = { newProfileName = it },
                 label = { Text(stringResource(R.string.profile_name_label)) },
+                shape = RoundedCornerShape(18.dp),
+                colors = cyphrTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            Button(
+            CyphrPrimaryPillButton(
+                text = stringResource(R.string.profile_create_action),
                 onClick = {
                     scope.launch {
                         val created = withContext(Dispatchers.IO) {
@@ -353,9 +386,7 @@ fun ProfileScreen(onNavigateBack: () -> Unit) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.profile_create_action))
-            }
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 

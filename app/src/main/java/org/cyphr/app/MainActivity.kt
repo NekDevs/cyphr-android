@@ -8,11 +8,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -38,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,15 +50,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import org.cyphr.app.ui.CyphrFloatingNavDock
+import org.cyphr.app.ui.CyphrPrimaryPillButton
+import org.cyphr.app.ui.theme.CyphrTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.cyphr.app.crypto.PAYLOAD_BEGIN_DELIMITER
 import org.cyphr.app.crypto.PAYLOAD_END_DELIMITER
@@ -74,8 +86,24 @@ class MainActivity : FragmentActivity() {
         handleSendIntent(intent)
 
         setContent {
-            var forceDarkTheme by remember { mutableStateOf<Boolean?>(null) }
+            var forceDarkTheme by rememberSaveable { mutableStateOf<Boolean?>(null) }
             var onboardingCompleted by remember { mutableStateOf<Boolean?>(null) }
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = forceDarkTheme ?: systemDark
+            LaunchedEffect(effectiveDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (effectiveDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (effectiveDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
             CyphrTheme(forceDarkTheme = forceDarkTheme) {
                 LaunchedEffect(Unit) {
                     withContext(Dispatchers.IO) {
@@ -107,7 +135,6 @@ class MainActivity : FragmentActivity() {
                     val navController = rememberNavController()
                     val snackbarHostState = remember { SnackbarHostState() }
                     val bg = MaterialTheme.colorScheme.surface
-                    var lastClipboardPayload by remember { mutableStateOf<String?>(null) }
 
                     LaunchedEffect(unlockViewModel.isUnlocked, unlockViewModel.biometricEnabled, foregroundCount) {
                         if (unlockViewModel.isUnlocked || !unlockViewModel.biometricEnabled) {
@@ -116,15 +143,16 @@ class MainActivity : FragmentActivity() {
                                 val clip = cm.primaryClip ?: return@LaunchedEffect
                                 if (clip.itemCount > 0) {
                                     val text = clip.getItemAt(0).text?.toString()?.trim() ?: return@LaunchedEffect
-                                    if (text == lastClipboardPayload) return@LaunchedEffect
+                                    if (text == unlockViewModel.lastClipboardPayload) return@LaunchedEffect
                                     if (text.startsWith(PAYLOAD_BEGIN_DELIMITER) && text.endsWith(PAYLOAD_END_DELIMITER)) {
                                         val result = snackbarHostState.showSnackbar(
                                             message = this@MainActivity.getString(R.string.main_clipboard_detected),
                                             actionLabel = this@MainActivity.getString(R.string.main_inspect_action)
                                         )
-                                        lastClipboardPayload = text
+                                        unlockViewModel.lastClipboardPayload = text
                                         if (result == SnackbarResult.ActionPerformed) {
-                                            PendingPayload.payload = text
+                                            PendingPayload.inspectPayload = text
+                                            PendingPayload.inspectTrigger++
                                             navController.navigate(Routes.INSPECT) {
                                                 launchSingleTop = true
                                                 popUpTo(Routes.LANDING) { inclusive = false }
@@ -138,29 +166,29 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    LaunchedEffect(PendingPayload.payload, PendingPayload.trigger) {
+                    LaunchedEffect(PendingPayload.inspectPayload, PendingPayload.inspectTrigger) {
                         val currentRoute = navController.currentDestination?.route
-                        if (PendingPayload.payload != null && !PendingPayload.skipInspect && currentRoute != Routes.INSPECT && currentRoute != Routes.SCAN_QR) {
+                        if (PendingPayload.inspectPayload != null && currentRoute != Routes.INSPECT && currentRoute != Routes.SCAN_QR) {
                             navController.navigate(Routes.INSPECT) {
                                 launchSingleTop = true
                                 popUpTo(Routes.LANDING) { inclusive = false }
                             }
                         }
-                        PendingPayload.skipInspect = false
                     }
 
-                    Box(modifier = Modifier.background(bg)) {
+                    Box(modifier = Modifier.fillMaxSize().background(bg)) {
                         NavHost(
                             navController = navController,
                             startDestination = Routes.LANDING
                         ) {
-                            animatedComposable(Routes.LANDING) {
+                            tabComposable(Routes.LANDING) {
                                 HomeScreen(
                                     forceDarkTheme = forceDarkTheme,
                                     onNavigateToTransformText = { navController.navigate(Routes.TRANSFORM) },
                                     onNavigateToInspectPayload = { navController.navigate(Routes.INSPECT) },
                                     onNavigateToMyIdentity = { navController.navigate(Routes.MY_IDENTITY) },
                                     onNavigateToContactList = { navController.navigate(Routes.CONTACTS) },
+                                    onNavigateToScanQr = { navController.navigate(Routes.SCAN_QR) },
                                     onNavigateToProfiles = { navController.navigate(Routes.PROFILES) },
                                     onNavigateToMessageLog = { navController.navigate(Routes.MESSAGE_LOG) },
                                     onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
@@ -191,7 +219,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 )
                             }
-                            animatedComposable(Routes.CONTACTS) {
+                            tabComposable(Routes.CONTACTS) {
                                 ContactsListScreen(
                                     onNavigateBack = { navController.popBackStack() },
                                     onContactTap = { uuid ->
@@ -221,12 +249,12 @@ class MainActivity : FragmentActivity() {
                                     onNavigateBack = { navController.popBackStack() }
                                 )
                             }
-                            animatedComposable(Routes.PROFILES) {
+                            tabComposable(Routes.PROFILES) {
                                 ProfileScreen(
                                     onNavigateBack = { navController.popBackStack() }
                                 )
                             }
-                            animatedComposable(Routes.MESSAGE_LOG) {
+                            tabComposable(Routes.MESSAGE_LOG) {
                                 MessageLogScreen(
                                     onNavigateBack = { navController.popBackStack() }
                                 )
@@ -257,8 +285,9 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
                         }
-                        SnackbarHost(
-                            hostState = snackbarHostState,
+                        CyphrFloatingNavDockOverlay(
+                            navController = navController,
+                            snackbarHostState = snackbarHostState,
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
@@ -277,10 +306,23 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         if (wentToBackground) {
+            wentToBackground = false
             foregroundCount++
-            unlockViewModel.biometricEnabled = AppSettings.isBiometricUnlockEnabled(this)
-            if (unlockViewModel.biometricEnabled) {
-                unlockViewModel.isUnlocked = false
+            if (AppSettings.isLoaded(this)) {
+                unlockViewModel.biometricEnabled = AppSettings.isBiometricUnlockEnabled(this)
+                if (unlockViewModel.biometricEnabled) {
+                    unlockViewModel.isUnlocked = false
+                }
+            } else {
+                lifecycleScope.launch {
+                    val enabled = withContext(Dispatchers.IO) {
+                        AppSettings.isBiometricUnlockEnabled(this@MainActivity)
+                    }
+                    unlockViewModel.biometricEnabled = enabled
+                    if (enabled) {
+                        unlockViewModel.isUnlocked = false
+                    }
+                }
             }
         }
     }
@@ -302,7 +344,8 @@ class MainActivity : FragmentActivity() {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (sharedText != null) {
-                PendingPayload.payload = sharedText
+                PendingPayload.inspectPayload = sharedText
+                PendingPayload.inspectTrigger++
             }
         }
     }
@@ -313,6 +356,8 @@ private fun InitializationLoadingScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .systemBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -334,6 +379,8 @@ private fun InitializationErrorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .systemBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -365,15 +412,75 @@ private fun InitializationErrorScreen(
 }
 
 object PendingPayload {
-    var payload by mutableStateOf<String?>(null)
-    var trigger by mutableIntStateOf(0)
-    var skipInspect by mutableStateOf(false)
+    var inspectPayload by mutableStateOf<String?>(null)
+    var inspectTrigger by mutableIntStateOf(0)
+    var contactBlob by mutableStateOf<String?>(null)
+    var contactTrigger by mutableIntStateOf(0)
 
     fun clear() {
-        payload = null
-        trigger = 0
-        skipInspect = false
+        inspectPayload = null
+        inspectTrigger = 0
+        contactBlob = null
+        contactTrigger = 0
     }
+}
+
+@Composable
+private fun CyphrFloatingNavDockOverlay(
+    navController: NavHostController,
+    snackbarHostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showFloatingDock = currentRoute == Routes.LANDING ||
+        currentRoute == Routes.CONTACTS ||
+        currentRoute == Routes.MESSAGE_LOG ||
+        currentRoute == Routes.PROFILES
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        SnackbarHost(hostState = snackbarHostState)
+        AnimatedVisibility(
+            visible = showFloatingDock,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(100))
+        ) {
+            CyphrFloatingNavDock(
+                currentRoute = currentRoute,
+                onSelectRoute = { route ->
+                    if (route == Routes.LANDING) {
+                        navController.popBackStack(Routes.LANDING, inclusive = false)
+                    } else if (route != currentRoute) {
+                        navController.navigate(route) {
+                            popUpTo(Routes.LANDING) {
+                                inclusive = false
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+private fun NavGraphBuilder.tabComposable(
+    route: String,
+    content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit
+) {
+    composable(
+        route = route,
+        enterTransition = { fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing)) },
+        exitTransition = { fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(180, easing = FastOutSlowInEasing)) },
+        popExitTransition = { fadeOut(animationSpec = tween(140, easing = FastOutSlowInEasing)) },
+        content = content
+    )
 }
 
 private fun NavGraphBuilder.animatedComposable(
@@ -386,27 +493,27 @@ private fun NavGraphBuilder.animatedComposable(
         arguments = arguments,
         enterTransition = {
             slideInHorizontally(
-                initialOffsetX = { it / 8 },
-                animationSpec = tween(400, easing = FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(400, easing = FastOutSlowInEasing))
+                initialOffsetX = { it / 6 },
+                animationSpec = tween(240, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
         },
         exitTransition = {
             slideOutHorizontally(
-                targetOffsetX = { -it / 8 },
-                animationSpec = tween(400, easing = FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(400, easing = FastOutSlowInEasing))
+                targetOffsetX = { -it / 6 },
+                animationSpec = tween(220, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
         },
         popEnterTransition = {
             slideInHorizontally(
-                initialOffsetX = { -it / 8 },
-                animationSpec = tween(400, easing = FastOutSlowInEasing)
-            ) + fadeIn(animationSpec = tween(400, easing = FastOutSlowInEasing))
+                initialOffsetX = { -it / 6 },
+                animationSpec = tween(240, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(240, easing = FastOutSlowInEasing))
         },
         popExitTransition = {
             slideOutHorizontally(
-                targetOffsetX = { it / 8 },
-                animationSpec = tween(400, easing = FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(400, easing = FastOutSlowInEasing))
+                targetOffsetX = { it / 6 },
+                animationSpec = tween(220, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(200, easing = FastOutSlowInEasing))
         },
         content = content
     )

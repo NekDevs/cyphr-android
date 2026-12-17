@@ -90,7 +90,7 @@ object ReplayProtectionStore {
     private fun loadState(context: Context, profileUuid: String, contactUuid: String): CountersState {
         if (!CryptoFeatureFlag.isEnabled) return CountersState.Loaded(SendReceiveCounters(0, -1))
         val file = countersFile(context, profileUuid, contactUuid)
-        if (!file.exists()) return CountersState.Absent
+        if (!EncryptedStore.hasFileOrBackup(file)) return CountersState.Absent
         val text = EncryptedStore.readText(context, file)
             ?: return CountersState.Corrupt
         return try {

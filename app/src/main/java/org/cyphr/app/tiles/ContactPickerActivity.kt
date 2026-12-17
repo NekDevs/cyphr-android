@@ -34,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,29 +48,34 @@ import org.cyphr.app.crypto.ContactKeyMeta
 import org.cyphr.app.crypto.ContactKeyStore
 import org.cyphr.app.crypto.EncryptedStoreException
 import org.cyphr.app.crypto.ProfileKeyManager
+import org.cyphr.app.ui.CyphrTopBar
+import org.cyphr.app.ui.theme.CyphrTheme
+import org.cyphr.app.ui.theme.CyphrTokens
 
 class ContactPickerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            ContactPickerContent(onContactSelected = { uuid, name ->
-                lifecycleScope.launch {
-                    try {
-                        withContext(Dispatchers.IO) {
-                            AppSettings.setSelectedContactUuid(this@ContactPickerActivity, uuid, name)
+            CyphrTheme {
+                ContactPickerContent(onContactSelected = { uuid, name ->
+                    lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                AppSettings.setSelectedContactUuid(this@ContactPickerActivity, uuid, name)
+                            }
+                            TileService.requestListeningState(
+                                this@ContactPickerActivity,
+                                ComponentName(this@ContactPickerActivity, QuickSettingsTileService::class.java)
+                            )
+                            finish()
+                        } catch (e: EncryptedStoreException) {
+                            @Suppress("LocalContextGetResourceValueCall")
+                            Toast.makeText(this@ContactPickerActivity, getString(R.string.picker_save_error, e.message), Toast.LENGTH_LONG).show()
                         }
-                        TileService.requestListeningState(
-                            this@ContactPickerActivity,
-                            ComponentName(this@ContactPickerActivity, QuickSettingsTileService::class.java)
-                        )
-                        finish()
-                    } catch (e: EncryptedStoreException) {
-                        @Suppress("LocalContextGetResourceValueCall")
-                        Toast.makeText(this@ContactPickerActivity, getString(R.string.picker_save_error, e.message), Toast.LENGTH_LONG).show()
                     }
-                }
-            }, onDismiss = { finish() })
+                }, onDismiss = { finish() })
+            }
         }
     }
 }
@@ -96,15 +100,13 @@ private fun ContactPickerContent(
         loaded = true
     }
 
+    val tokens = CyphrTokens
     Scaffold(
+        containerColor = tokens.canvas,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.picker_title)) },
-                navigationIcon = {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.picker_cancel))
-                    }
-                }
+            CyphrTopBar(
+                title = stringResource(R.string.picker_title),
+                onNavigateBack = onDismiss
             )
         }
     ) { innerPadding ->
@@ -118,7 +120,7 @@ private fun ContactPickerContent(
                 Text(
                     text = stringResource(R.string.picker_loading),
                     modifier = Modifier.padding(16.dp),
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else if (contacts.isEmpty()) {
                 Text(
@@ -137,6 +139,10 @@ private fun ContactPickerContent(
                                 withContext(Dispatchers.IO) {
                                     AppSettings.setSelectedContactUuid(context, null, null)
                                 }
+                                TileService.requestListeningState(
+                                    context,
+                                    ComponentName(context, QuickSettingsTileService::class.java)
+                                )
                                 onDismiss()
                             } catch (e: EncryptedStoreException) {
                                 @Suppress("LocalContextGetResourceValueCall")
@@ -169,7 +175,7 @@ private fun ContactPickerContent(
                                 Text(
                                     text = contact.shortFingerprint,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.Gray
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
@@ -181,7 +187,11 @@ private fun ContactPickerContent(
                             Text(
                                 text = status,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (contact.status == "verified") Color(0xFF4CAF50) else Color.Gray
+                                color = when {
+                                    contact.keyChanged -> MaterialTheme.colorScheme.error
+                                    contact.status == "verified" -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         HorizontalDivider()

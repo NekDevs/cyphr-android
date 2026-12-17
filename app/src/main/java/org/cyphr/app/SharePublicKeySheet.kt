@@ -1,7 +1,5 @@
 package org.cyphr.app
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -12,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.cyphr.app.ui.theme.CyphrTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,18 +34,22 @@ fun SharePublicKeySheet(
     onDismiss: () -> Unit,
     onShowQrCode: () -> Unit
 ) {
+    val tokens = CyphrTokens
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        containerColor = tokens.card,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
             Text(
                 text = stringResource(R.string.share_sheet_title),
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                color = tokens.ink
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -60,7 +64,7 @@ fun SharePublicKeySheet(
                 }
             )
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = tokens.border)
 
             SheetOption(
                 text = stringResource(R.string.share_sheet_copy),
@@ -73,7 +77,7 @@ fun SharePublicKeySheet(
                 }
             )
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = tokens.border)
 
             SheetOption(
                 text = stringResource(R.string.share_sheet_share_via),
@@ -109,9 +113,11 @@ private fun SheetOption(
 }
 
 private fun copyToClipboard(context: Context, blob: String) {
-    val clip = ClipData.newPlainText(context.getString(R.string.share_label), blob).markSensitiveIfSupported()
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(clip)
+    ClipboardAutoClear.copySensitiveAndScheduleClear(
+        context = context,
+        label = context.getString(R.string.share_label),
+        text = blob
+    )
 }
 
 private fun shareViaSystem(context: Context, blob: String) {
