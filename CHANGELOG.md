@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.1] - 2026-12-18
+
+### Changed
+
+- Replaced app logo with new obsidian and ivory Concentric Vault Shield across adaptive launcher icons, monochrome themed icon, Quick Settings tile, mipmaps, and store icon
+
 ## [1.1.0] - 2026-12-17
 
 ### Changed
