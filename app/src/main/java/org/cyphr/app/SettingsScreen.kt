@@ -2,6 +2,7 @@ package org.cyphr.app
 
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -244,6 +245,53 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
+            val currentVersion = remember(context) { getAppVersionName(context) }
+            val openReleases: () -> Unit = {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/NekDevs/cyphr-android/releases/latest"))
+                    )
+                } catch (_: Exception) {
+                    @Suppress("LocalContextGetResourceValueCall")
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.settings_open_url_error))
+                    }
+                }
+            }
+
+            CyphrCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = openReleases
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_check_updates_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tokens.ink
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_current_version, currentVersion),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.muted
+                        )
+                    }
+                    Spacer(modifier = Modifier.padding(start = 12.dp))
+                    CyphrPrimaryPillButton(
+                        text = stringResource(R.string.settings_check_updates_button),
+                        onClick = openReleases
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             CyphrCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onNavigateToReportBug
@@ -271,6 +319,14 @@ fun SettingsScreen(
             }
             }
         }
+    }
+}
+
+private fun getAppVersionName(context: android.content.Context): String {
+    return try {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—"
+    } catch (_: Exception) {
+        "—"
     }
 }
 

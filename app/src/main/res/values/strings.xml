@@ -395,4 +395,8 @@
     <string name="onboarding_preview_decrypt">Decrypted on contact\'s device</string>
     <string name="home_add_contact">Add Contact</string>
     <string name="contacts_paste_button">Paste Key</string>
+    <string name="settings_check_updates_title">Check for updates</string>
+    <string name="settings_current_version">Current version: %1$s</string>
+    <string name="settings_check_updates_button">Releases</string>
+    <string name="settings_open_url_error">Could not open browser</string>
 </resources>
